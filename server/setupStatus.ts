@@ -42,7 +42,10 @@ function checkEncryptionKey(): SetupItem {
 
 async function checkSupabase(): Promise<SetupItem[]> {
   const url = (process.env.SUPABASE_URL || '').trim().replace(/\/+$/, '');
-  const key = (process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+  const key = (process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || '')
+    .trim()
+    .replace(/^['"]|['"]$/g, '')
+    .trim();
   const envLabel = 'Supabase 연결 정보 (SUPABASE_URL, SUPABASE_SECRET_KEY)';
   const dbLabel = 'Supabase 테이블 준비 (schema.sql 실행)';
 
@@ -62,6 +65,17 @@ async function checkSupabase(): Promise<SetupItem[]> {
         hint: 'SUPABASE_URL은 https://xxxx.supabase.co 형태여야 합니다. (뒤에 /rest/v1 등을 붙이지 마세요)',
       },
       { key: 'supabase_db', label: dbLabel, ok: false, hint: '연결 정보를 먼저 바로잡아 주세요.' },
+    ];
+  }
+  if (/[^\x21-\x7e]/.test(key)) {
+    return [
+      {
+        key: 'supabase_env',
+        label: envLabel,
+        ok: false,
+        hint: 'SUPABASE_SECRET_KEY에 가려진 문자(•)나 공백이 들어 있습니다. 화면의 글자를 드래그해 복사하지 말고, 키 오른쪽의 복사 버튼으로 복사해 다시 붙여넣어 주세요.',
+      },
+      { key: 'supabase_db', label: dbLabel, ok: false, hint: '키를 먼저 바로잡아 주세요.' },
     ];
   }
   if (key.startsWith('sb_publishable_')) {
@@ -113,6 +127,17 @@ async function checkSupabase(): Promise<SetupItem[]> {
       ];
     }
     const text = await res.text().catch(() => '');
+    if (res.headers.get('x-sb-error-code') === 'UNAUTHORIZED_INVALID_API_KEY' || /INVALID_API_KEY|Invalid API key/i.test(text)) {
+      return [
+        {
+          key: 'supabase_env',
+          label: envLabel,
+          ok: false,
+          hint: `Supabase가 "잘못된 키"라고 응답했습니다. 키 일부만 복사됐거나 다른 프로젝트의 키일 수 있습니다. Supabase > Project Settings > API Keys의 secret 키 옆 복사 버튼으로 다시 복사해 Vercel의 SUPABASE_SECRET_KEY를 수정한 뒤 Redeploy 해 주세요. (현재 값: ${key.startsWith('sb_secret_') ? 'sb_secret_로 시작' : 'sb_secret_로 시작하지 않음'})`,
+        },
+        { key: 'supabase_db', label: dbLabel, ok: false, hint: '키를 먼저 바로잡아 주세요.' },
+      ];
+    }
     if (res.status === 401 || res.status === 403) {
       return [
         {

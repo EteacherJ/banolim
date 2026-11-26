@@ -269,9 +269,10 @@ export function getRoomRepository(): RoomRepository {
   if (repo) return repo;
   const url = process.env.SUPABASE_URL?.trim() || '';
   const key =
-    process.env.SUPABASE_SECRET_KEY?.trim() ||
-    process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ||
-    '';
+    (process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || '')
+      .trim()
+      .replace(/^['"]|['"]$/g, '')
+      .trim();
   if (url && key) {
     if (!/^https:\/\//.test(url)) {
       throw new RepositoryError('SUPABASE_URL은 https:// 로 시작해야 합니다.');
