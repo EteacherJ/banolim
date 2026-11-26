@@ -1,4 +1,5 @@
 import React, { useRef, useState } from 'react';
+import { ServerSetupPanel } from './ServerSetupPanel';
 import {
   AlertCircle,
   ArrowRight,
@@ -201,6 +202,7 @@ export const SetupView: React.FC<SetupViewProps> = ({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [copiedAllCodes, setCopiedAllCodes] = useState(false);
   const [copiedInviteUrl, setCopiedInviteUrl] = useState(false);
+  const [serverReady, setServerReady] = useState<boolean | null>(null);
   const [showWeights, setShowWeights] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
   const [confirmClearAll, setConfirmClearAll] = useState(false);
@@ -999,7 +1001,12 @@ export const SetupView: React.FC<SetupViewProps> = ({
                 )}
                 <button
                   type="button"
-                  disabled={isCreatingRoom || !config.schoolVerified || !config.schoolCode}
+                  disabled={
+                    isCreatingRoom ||
+                    !config.schoolVerified ||
+                    !config.schoolCode ||
+                    serverReady === false
+                  }
                   title={
                     !config.schoolVerified
                       ? '먼저 상단에서 교육부(NEIS) 초등학교 검색 및 인증을 완료해 주세요.'
@@ -1028,6 +1035,7 @@ export const SetupView: React.FC<SetupViewProps> = ({
               </div>
             </div>
 
+            <ServerSetupPanel onStatusChange={setServerReady} />
             {roomId && !isRoomConnected && (
               <p className="text-xs font-semibold text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
                 공동작업 방이 서버에 있지만 현재 연결이 끊긴 상태입니다. 담임 입력 내용을 받으려면 관리자 비밀번호로 다시 연결해 주세요.

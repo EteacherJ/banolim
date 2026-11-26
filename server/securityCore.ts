@@ -16,7 +16,7 @@ let devFallbackKeyWarned = false;
 
 function loadMasterKey(): Buffer {
   if (cachedMasterKey) return cachedMasterKey;
-  const raw = process.env.DATA_ENCRYPTION_KEY?.trim() || '';
+  const raw = (process.env.DATA_ENCRYPTION_KEY || '').trim().replace(/^['"]|['"]$/g, '').trim();
   if (raw) {
     let key: Buffer | null = null;
     if (/^[0-9a-fA-F]{64}$/.test(raw)) {
@@ -40,7 +40,7 @@ function loadMasterKey(): Buffer {
 
   if (process.env.NODE_ENV === 'production' || process.env.VERCEL) {
     throw new SecurityConfigError(
-      '서버에 DATA_ENCRYPTION_KEY 환경 변수가 설정되지 않아 학생 데이터를 안전하게 저장할 수 없습니다. 배포 안내서를 참고해 키를 등록해 주세요.'
+      '서버에 DATA_ENCRYPTION_KEY 환경 변수가 없어 학생 데이터를 안전하게 저장할 수 없습니다. [1. 학교·담임 설정] 화면의 서버 설정 안내대로 Vercel 환경 변수를 등록한 뒤 Redeploy 해 주세요.'
     );
   }
 

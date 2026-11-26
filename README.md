@@ -46,6 +46,9 @@
 ### 3-2. 암호화 키 만들기
 터미널에서 한 번 실행하고, 나온 값을 `DATA_ENCRYPTION_KEY`로 사용합니다. **이 값은 바꾸거나 잃어버리면 안 됩니다.**
 ```bash
+# 맥 터미널 (가장 간단)
+openssl rand -base64 32
+# 또는 Node.js가 있으면
 node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
 ```
 
@@ -75,9 +78,10 @@ git push -u origin main
 | `GEMINI_MODEL` | 선택 | 기본값 `gemini-3.5-flash` |
 | `NEIS_API_KEY` | 선택 | 나이스 학교 검색 결과를 늘릴 때 (없으면 최대 5건) |
 
-4. **Deploy** → 배포 주소로 접속해 잠금 비밀번호를 설정하면 바로 사용할 수 있습니다.
+4. **Deploy** (이미 배포했다면 환경 변수 등록 후 **Deployments → ⋯ → Redeploy** 필수) → 배포 주소로 접속해 잠금 비밀번호를 설정하면 바로 사용할 수 있습니다.
    - 서버 함수는 `vercel.json`에서 **서울 리전(icn1)** 으로 고정되어 있어 나이스(NEIS)와 Supabase(서울)에 빠르게 연결됩니다.
-5. (권장) Vercel **Settings → Deployment Protection**에서 Preview 배포 보호를 켜 두세요.
+5. 앱의 [1. 학교·담임 설정] 화면에 **서버 설정 점검** 패널이 나타나면 ❌ 항목의 안내대로 고친 뒤 [설정 다시 확인]을 누르세요. 모두 통과하면 패널이 사라지고 담임 접속 링크를 만들 수 있습니다.
+6. (권장) Vercel **Settings → Deployment Protection**에서 Preview 배포 보호를 켜 두세요.
 
 > **학교 검색이 안 될 때:** 서버 → 나이스 연결이 실패하면 브라우저에서 나이스를 직접 조회하고, 그래도 안 되면 [학교 직접 입력]으로 진행할 수 있습니다. 공동작업 방은 무작위 코드로 분리되므로 직접 입력해도 보안에는 영향이 없습니다.
 

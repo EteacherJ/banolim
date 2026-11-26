@@ -8,6 +8,7 @@ import {
   PlanAnalyzerError,
 } from './server/planAnalyzer.js';
 import { NeisSchoolError, searchElementarySchools } from './server/neisSchools.js';
+import { getSetupStatus } from './server/setupStatus.js';
 import {
   CLEAR_SITE_DATA_HEADER,
   handleWorkspaceRequest,
@@ -42,9 +43,9 @@ async function startServer() {
   // Vercel 함수 요청 한도와 동일하게 4.5MB로 제한 (PDF 3MB 이하)
   app.use('/api', express.json({ limit: '4.5mb' }));
 
-  app.get('/api/health', (_req, res) => {
+  app.get('/api/health', async (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
-    res.json({ ok: true });
+    res.json({ ok: true, setup: await getSetupStatus() });
   });
 
   // NEIS Elementary School search proxy endpoint (compatible with Vercel /api/schools)

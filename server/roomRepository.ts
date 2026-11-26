@@ -94,6 +94,16 @@ class SupabaseRoomRepository implements RoomRepository {
       // DB 오류 원문(테이블 구조 등)은 사용자에게 노출하지 않음
       const detail = await res.text().catch(() => '');
       console.error('[supabase]', res.status, detail.slice(0, 300));
+      if (res.status === 401 || res.status === 403) {
+        throw new RepositoryError(
+          'Supabase가 서버 키를 거부했습니다. Vercel 환경 변수 SUPABASE_SECRET_KEY에 secret(service_role) 키를 넣었는지 확인해 주세요.'
+        );
+      }
+      if (res.status === 404 || /PGRST205|PGRST202|42P01|42883/.test(detail)) {
+        throw new RepositoryError(
+          'Supabase에 반편성 테이블이 아직 없습니다. Supabase > SQL Editor에서 supabase/schema.sql을 실행해 주세요.'
+        );
+      }
       throw new RepositoryError('데이터베이스 처리 중 오류가 발생했습니다.');
     }
     return res;
