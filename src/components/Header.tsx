@@ -188,6 +188,7 @@ export const Header: React.FC<HeaderProps> = ({
               </button>
             </>
           )}
+          {isMainAdminUser && (
           <button
             type="button"
             onClick={onExportExcel}
@@ -196,6 +197,7 @@ export const Header: React.FC<HeaderProps> = ({
             <Download className="w-3.5 h-3.5" aria-hidden="true" />
             엑셀 출력
           </button>
+          )}
         </div>
       </div>
     </header>

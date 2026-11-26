@@ -62,7 +62,7 @@ export async function analyzeClassAssignmentPlan(
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) {
     throw new PlanAnalyzerError(
-      '서버에 GEMINI_API_KEY 환경 변수가 설정되어 있지 않습니다. Settings > Secrets 또는 Vercel 환경 변수에 GEMINI_API_KEY를 등록해 주세요.',
+      '서버에 GEMINI_API_KEY 환경 변수가 설정되어 있지 않습니다. Vercel 프로젝트 Settings > Environment Variables에 GEMINI_API_KEY를 등록하면 AI 분석을 쓸 수 있습니다. (AI 분석 없이도 오른쪽 규칙을 직접 켜고 끌 수 있습니다)',
       503
     );
   }

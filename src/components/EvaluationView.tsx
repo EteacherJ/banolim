@@ -2357,6 +2357,7 @@ export const EvaluationView: React.FC<EvaluationViewProps> = ({
                 </span>
               </button>
 
+              {isMainAdminUser && (
               <button
                 type="button"
                 disabled={students.length === 0}
@@ -2373,6 +2374,7 @@ export const EvaluationView: React.FC<EvaluationViewProps> = ({
                   모든 반의 예시 학생 명단을 한 번에 비우고 처음부터 입력합니다.
                 </span>
               </button>
+              )}
             </div>
 
             <div className="flex justify-end pt-1">

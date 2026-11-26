@@ -2391,6 +2391,10 @@ export default function App() {
     redoHistory.length > 0 ? redoHistory[redoHistory.length - 1].label : null;
 
   const handleExportExcel = useCallback(() => {
+    if (baseRole === 'teacher') {
+      notify('최종 반편성표 엑셀은 메인 관리자 화면에서만 내려받을 수 있습니다.');
+      return;
+    }
     exportAssignmentToExcel(config, homerooms, students, classStats, conflicts)
       .then(() => {
         notify(
@@ -2400,7 +2404,7 @@ export default function App() {
       .catch(() => {
         notify('엑셀 파일 생성 중 오류가 발생했습니다. 다시 시도해 주세요.');
       });
-  }, [config, homerooms, students, classStats, conflicts, notify]);
+  }, [baseRole, config, homerooms, students, classStats, conflicts, notify]);
 
   const authenticatedHomeroom = authenticatedHomeroomId
     ? homerooms.find((h) => h.id === authenticatedHomeroomId) || null

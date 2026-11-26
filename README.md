@@ -76,7 +76,10 @@ git push -u origin main
 | `NEIS_API_KEY` | 선택 | 나이스 학교 검색 결과를 늘릴 때 (없으면 최대 5건) |
 
 4. **Deploy** → 배포 주소로 접속해 잠금 비밀번호를 설정하면 바로 사용할 수 있습니다.
+   - 서버 함수는 `vercel.json`에서 **서울 리전(icn1)** 으로 고정되어 있어 나이스(NEIS)와 Supabase(서울)에 빠르게 연결됩니다.
 5. (권장) Vercel **Settings → Deployment Protection**에서 Preview 배포 보호를 켜 두세요.
+
+> **학교 검색이 안 될 때:** 서버 → 나이스 연결이 실패하면 브라우저에서 나이스를 직접 조회하고, 그래도 안 되면 [학교 직접 입력]으로 진행할 수 있습니다. 공동작업 방은 무작위 코드로 분리되므로 직접 입력해도 보안에는 영향이 없습니다.
 
 > 환경 변수에 `VITE_`를 붙이면 브라우저 코드에 노출되므로 절대 붙이지 마세요.
 
@@ -89,7 +92,7 @@ npm install
 cp .env.example .env   # Supabase 값을 비워 두면 로컬 메모리 저장소로 동작
 npm run dev            # http://localhost:3000
 npm run lint           # 타입 검사
-npm test               # 보안·권한 자동 테스트 (19개)
+npm test               # 보안·권한·학교검색 자동 테스트 (23개)
 npm run build          # 배포용 빌드
 ```
 

@@ -9,10 +9,32 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { NeisSchoolInfo, SchoolConfig } from '../types/classAssignment';
+import { buildNeisSchoolUrl, parseNeisSchoolResponse } from '../utils/neisParse';
+
+/** 서버가 나이스에 닿지 못할 때(해외 서버 차단 등) 사용자 브라우저에서 직접 조회 */
+async function searchNeisFromBrowser(query: string): Promise<NeisSchoolInfo[] | null> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 8000);
+  try {
+    const res = await fetch(buildNeisSchoolUrl(query), {
+      signal: controller.signal,
+      credentials: 'omit',
+      referrerPolicy: 'no-referrer',
+    });
+    if (!res.ok) return null;
+    const parsed = parseNeisSchoolResponse(await res.json());
+    if (parsed.resultCode.startsWith('ERROR')) return null;
+    return parsed.schools;
+  } catch {
+    return null;
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
 
 interface SchoolSearchResponse {
   schools?: NeisSchoolInfo[];
-  source?: 'neis' | 'fallback';
+  source?: 'neis' | 'unavailable';
   hasApiKey?: boolean;
   notice?: string;
   error?: string;
@@ -38,40 +60,97 @@ export const SchoolSearchPanel: React.FC<SchoolSearchPanelProps> = ({
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [sourceInfo, setSourceInfo] = useState<{
-    source: 'neis' | 'fallback';
+    source: 'neis' | 'unavailable';
     notice?: string;
   } | null>(null);
   const [hasSearched, setHasSearched] = useState(false);
   const [lastQuery, setLastQuery] = useState('');
+  const [showManual, setShowManual] = useState(false);
+  const [manualName, setManualName] = useState('');
+  const [manualCode, setManualCode] = useState('');
+  const [manualError, setManualError] = useState<string | null>(null);
 
   const runSearch = useCallback(async (searchText: string) => {
+    const q = searchText.trim();
     setLoading(true);
     setErrorMsg(null);
     try {
-      const res = await fetch(
-        `/api/schools?q=${encodeURIComponent(searchText.trim())}`,
-        { cache: 'no-store' }
-      );
-      const data = (await res.json()) as SchoolSearchResponse;
-      if (!res.ok) {
-        setErrorMsg(data.error || '초등학교 검색에 실패했습니다.');
-        setResults([]);
-        return;
+      let data: SchoolSearchResponse = {};
+      let serverOk = false;
+      try {
+        const res = await fetch(`/api/schools?q=${encodeURIComponent(q)}`, { cache: 'no-store' });
+        data = (await res.json().catch(() => ({}))) as SchoolSearchResponse;
+        if (!res.ok) {
+          if (res.status === 400 || res.status === 429) {
+            setErrorMsg(data.error || '초등학교 검색에 실패했습니다.');
+            setResults([]);
+            return;
+          }
+        } else {
+          serverOk = data.source !== 'unavailable';
+        }
+      } catch {
+        serverOk = false;
       }
-      setResults(Array.isArray(data.schools) ? data.schools : []);
-      setSourceInfo({
-        source: data.source === 'neis' ? 'neis' : 'fallback',
-        notice: data.notice,
-      });
+
+      if (serverOk || !q) {
+        setResults(Array.isArray(data.schools) ? data.schools : []);
+        setSourceInfo({ source: 'neis', notice: data.notice });
+      } else {
+        // 서버 → 나이스 연결 실패 시 브라우저에서 직접 조회
+        const direct = await searchNeisFromBrowser(q);
+        if (direct) {
+          setResults(direct);
+          setSourceInfo({
+            source: 'neis',
+            notice:
+              direct.length >= 5
+                ? '나이스에서 직접 조회했습니다. (최대 5건 – 없으면 학교명을 더 자세히 입력하세요)'
+                : '나이스에서 직접 조회했습니다.',
+          });
+        } else {
+          setResults([]);
+          setSourceInfo({
+            source: 'unavailable',
+            notice:
+              '지금은 나이스(NEIS) 학교 검색에 연결할 수 없습니다. 아래 [학교 직접 입력]으로 진행할 수 있습니다.',
+          });
+          setShowManual(true);
+        }
+      }
       setHasSearched(true);
-      setLastQuery(searchText.trim());
-    } catch {
-      setErrorMsg('학교 검색 서버와 통신하는 중 네트워크 오류가 발생했습니다.');
-      setResults([]);
+      setLastQuery(q);
     } finally {
       setLoading(false);
     }
   }, []);
+
+  const handleManualSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setManualError(null);
+    const name = manualName.trim();
+    const code = manualCode.trim().toUpperCase();
+    if (name.length < 2 || name.length > 30) {
+      setManualError('학교명을 2~30자로 입력해 주세요.');
+      return;
+    }
+    if (code && !/^[A-Z0-9]{7,10}$/.test(code)) {
+      setManualError('학교 코드는 영문·숫자 7~10자리입니다. 모르면 비워 두세요.');
+      return;
+    }
+    const randomPart = Array.from(window.crypto.getRandomValues(new Uint8Array(4)))
+      .map((b) => (b % 10).toString())
+      .join('');
+    onSelectSchool({
+      schoolCode: code || `M${Date.now().toString().slice(-4)}${randomPart}`,
+      eduOfficeCode: '',
+      eduOfficeName: code ? '직접 입력' : '직접 입력(코드 없음)',
+      schoolName: name,
+      roadAddress: '',
+    });
+    setShowManual(false);
+    setIsSearchingOpen(false);
+  };
 
   useEffect(() => {
     if (isSearchingOpen && !hasSearched && canEdit) {
@@ -118,7 +197,9 @@ export const SchoolSearchPanel: React.FC<SchoolSearchPanelProps> = ({
               {isVerified ? (
                 <>
                   <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
-                  교육부(NEIS) 학교 인증 완료
+                  {config.eduOfficeName?.startsWith('직접 입력')
+                    ? '학교 설정 완료 (직접 입력)'
+                    : '교육부(NEIS) 학교 인증 완료'}
                 </>
               ) : (
                 <>
@@ -130,7 +211,10 @@ export const SchoolSearchPanel: React.FC<SchoolSearchPanelProps> = ({
             {isVerified && config.schoolCode && (
               <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-mono font-semibold text-indigo-800 bg-indigo-50 border border-indigo-200 rounded-md tabular-nums">
                 <ShieldCheck className="w-3 h-3" aria-hidden="true" />
-                행정표준코드 {config.schoolCode} · 학교별 데이터 격리
+                {config.eduOfficeName === '직접 입력(코드 없음)'
+                  ? `자동 생성 코드 ${config.schoolCode}`
+                  : `행정표준코드 ${config.schoolCode}`}{' '}
+                · 학교별 데이터 격리
               </span>
             )}
           </div>
@@ -277,6 +361,55 @@ export const SchoolSearchPanel: React.FC<SchoolSearchPanelProps> = ({
               </div>
             )}
           </div>
+
+          {!showManual ? (
+            <button
+              type="button"
+              onClick={() => setShowManual(true)}
+              className="text-[11px] font-semibold text-slate-500 underline hover:text-indigo-700"
+            >
+              검색이 안 되나요? 학교 직접 입력
+            </button>
+          ) : (
+            <form
+              onSubmit={handleManualSubmit}
+              className="rounded-lg border border-slate-200 bg-white p-3 space-y-2"
+            >
+              <p className="text-xs font-bold text-slate-800">학교 직접 입력</p>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="text"
+                  value={manualName}
+                  onChange={(e) => setManualName(e.target.value)}
+                  placeholder="학교명 (예: ○○초등학교)"
+                  aria-label="학교명 직접 입력"
+                  className="flex-1 px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                />
+                <input
+                  type="text"
+                  value={manualCode}
+                  onChange={(e) => setManualCode(e.target.value)}
+                  placeholder="학교 코드 7자리 (선택)"
+                  aria-label="학교 행정표준코드 (선택)"
+                  className="sm:w-48 px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg"
+                />
+                <button
+                  type="submit"
+                  className="px-4 py-2 text-xs font-bold text-white bg-slate-800 hover:bg-slate-900 rounded-lg whitespace-nowrap"
+                >
+                  이 학교로 설정
+                </button>
+              </div>
+              <p className="text-[11px] text-slate-500 leading-snug">
+                학교 코드는 학교알리미 또는 나이스에서 확인할 수 있으며, 몰라도 진행할 수 있습니다. 공동작업 방은 무작위 코드로 분리되므로 보안에는 영향이 없습니다.
+              </p>
+              {manualError && (
+                <p role="alert" className="text-xs font-semibold text-rose-700">
+                  {manualError}
+                </p>
+              )}
+            </form>
+          )}
         </div>
       )}
     </div>
