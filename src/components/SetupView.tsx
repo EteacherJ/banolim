@@ -6,6 +6,7 @@ import {
   Clock,
   Copy,
   Eye,
+  FileLock2,
   FileText,
   FileUp,
   KeyRound,
@@ -25,10 +26,12 @@ import {
   AssignmentPlanRules,
   AutoLockMinutes,
   HomeroomClass,
+  NeisSchoolInfo,
   SchoolConfig,
   ScoreWeights,
   Student,
 } from '../types/classAssignment';
+import { SchoolSearchPanel } from './SchoolSearchPanel';
 
 interface AnalyzedPlanResponse {
   plan?: {
@@ -56,10 +59,14 @@ interface SetupViewProps {
   authenticatedHomeroomId: string | null;
   roomId: string | null;
   roomInviteUrl: string | null;
+  isRoomConnected: boolean;
+  onReconnectRoom: () => void;
   isCreatingRoom: boolean;
   isSyncingRoom: boolean;
   lastSyncedAt: string | null;
   onUpdateConfig: (next: Partial<SchoolConfig>) => void;
+  onSelectSchool: (school: NeisSchoolInfo) => void;
+  onOpenRestoreBackup: () => void;
   onUpdatePlanRules: (next: Partial<AssignmentPlanRules>, reapply?: boolean) => void;
   onApplyAnalyzedPlan: (
     nextRules: AssignmentPlanRules,
@@ -155,7 +162,7 @@ const RULE_TOGGLE_ITEMS: Array<{
   },
 ];
 
-const MAX_PDF_SIZE_BYTES = 10 * 1024 * 1024;
+const MAX_PDF_SIZE_BYTES = 3 * 1024 * 1024;
 
 export const SetupView: React.FC<SetupViewProps> = ({
   config,
@@ -165,10 +172,14 @@ export const SetupView: React.FC<SetupViewProps> = ({
   authenticatedHomeroomId,
   roomId,
   roomInviteUrl,
+  isRoomConnected,
+  onReconnectRoom,
   isCreatingRoom,
   isSyncingRoom,
   lastSyncedAt,
   onUpdateConfig,
+  onSelectSchool,
+  onOpenRestoreBackup,
   onUpdatePlanRules,
   onApplyAnalyzedPlan,
   onChangeCurrentClassCount,
@@ -188,6 +199,7 @@ export const SetupView: React.FC<SetupViewProps> = ({
   onNotify,
 }) => {
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [copiedAllCodes, setCopiedAllCodes] = useState(false);
   const [copiedInviteUrl, setCopiedInviteUrl] = useState(false);
   const [showWeights, setShowWeights] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
@@ -222,6 +234,27 @@ export const SetupView: React.FC<SetupViewProps> = ({
       window.setTimeout(() => setCopiedId(null), 1600);
     } catch {
       onNotify(`인증번호: ${homeroom.authCode}`);
+    }
+  };
+
+  const handleCopyAllCodes = async () => {
+    const lines = [
+      `[${config.schoolName} ${config.gradeLabel} 담임교사 6자리 인증번호]`,
+      ...homerooms.map(
+        (hr) =>
+          `- ${hr.classNumber}반 (${hr.teacherName || '담임 미지정'}): ${hr.authCode}`
+      ),
+    ];
+    if (roomInviteUrl) {
+      lines.push(`공동작업 접속 링크: ${roomInviteUrl}`);
+    }
+    try {
+      await navigator.clipboard.writeText(lines.join('\n'));
+      setCopiedAllCodes(true);
+      onNotify('전체 학급 6자리 인증번호 목록을 클립보드에 복사했습니다.');
+      window.setTimeout(() => setCopiedAllCodes(false), 1800);
+    } catch {
+      onNotify('인증번호 목록을 복사하지 못했습니다. 개별 복사 버튼을 이용해 주세요.');
     }
   };
 
@@ -262,7 +295,7 @@ export const SetupView: React.FC<SetupViewProps> = ({
     }
 
     if (file.size > MAX_PDF_SIZE_BYTES) {
-      setAnalyzeError('PDF 파일 크기는 10MB 이하만 업로드할 수 있습니다.');
+      setAnalyzeError('PDF 파일 크기는 3MB 이하만 업로드할 수 있습니다.');
       e.target.value = '';
       return;
     }
@@ -364,6 +397,14 @@ export const SetupView: React.FC<SetupViewProps> = ({
             <>
               <button
                 type="button"
+                onClick={onOpenRestoreBackup}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-indigo-800 bg-indigo-50 border border-indigo-200 hover:bg-indigo-100 rounded-lg transition-colors whitespace-nowrap"
+              >
+                <FileLock2 className="w-3.5 h-3.5" aria-hidden="true" />
+                암호화 백업 불러오기
+              </button>
+              <button
+                type="button"
                 disabled={totalStudents === 0}
                 onClick={() => setConfirmClearAll(true)}
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-rose-700 bg-white border border-rose-200 hover:bg-rose-50 disabled:opacity-40 rounded-lg transition-colors whitespace-nowrap"
@@ -449,22 +490,28 @@ export const SetupView: React.FC<SetupViewProps> = ({
           </button>
         </div>
 
+        {/* Mandatory NEIS Elementary School Search & Isolation Verification */}
+        <SchoolSearchPanel
+          config={config}
+          canEdit={isMainAdminUser}
+          onSelectSchool={onSelectSchool}
+        />
+
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
           <div>
             <label
               htmlFor="school-name"
               className="block text-xs font-semibold text-slate-700 mb-1.5"
             >
-              학교명
+              인증된 학교명 {config.schoolCode ? `(코드 ${config.schoolCode})` : '(NEIS 검색 필수)'}
             </label>
             <input
               id="school-name"
               type="text"
-              disabled={!isMainAdminUser}
+              readOnly
               value={config.schoolName}
-              onChange={(e) => onUpdateConfig({ schoolName: e.target.value })}
-              placeholder="예: 새말초등학교"
-              className="w-full px-3.5 py-2 text-sm bg-white border border-slate-300 rounded-lg text-slate-900 focus:border-indigo-500 disabled:bg-slate-50 disabled:text-slate-600 transition-colors"
+              placeholder="상단 교육부(NEIS) 검색에서 초등학교를 선택하세요"
+              className="w-full px-3.5 py-2 text-sm font-semibold bg-slate-50 border border-slate-300 rounded-lg text-slate-800"
             />
           </div>
 
@@ -725,7 +772,7 @@ export const SetupView: React.FC<SetupViewProps> = ({
                   className="w-full px-4 py-3 border border-dashed border-slate-300 hover:border-indigo-400 hover:bg-indigo-50/30 rounded-lg text-xs font-medium text-slate-600 flex items-center justify-center gap-2 transition-colors"
                 >
                   <FileUp className="w-4 h-4 text-slate-400" aria-hidden="true" />
-                  반편성 계획서 PDF 파일 업로드 (최대 10MB)
+                  반편성 계획서 PDF 파일 업로드 (최대 3MB)
                 </button>
               )}
             </div>
@@ -858,12 +905,29 @@ export const SetupView: React.FC<SetupViewProps> = ({
             </div>
             <p className="text-xs text-slate-500 mt-0.5">
               {isMainAdminUser
-                ? '인증번호 설정 후 아래에서 공동작업 접속 링크를 생성해 전달하면, 각 반 담임교사가 해당 링크로 접속해 본인 반 6자리 인증번호로 함께 작업할 수 있습니다.'
+                ? '새 워크스페이스마다 암호학적으로 안전한 6자리 동적 인증번호가 자동 생성됩니다. 인증번호를 복사해 동학년 교사들에게 공유해 주세요.'
                 : '보안을 위해 본인 담당 학급의 6자리 인증번호만 표시되며, 다른 반 인증번호는 비공개 처리됩니다.'}
             </p>
           </div>
           {isMainAdminUser && (
             <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleCopyAllCodes}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition-colors whitespace-nowrap"
+              >
+                {copiedAllCodes ? (
+                  <>
+                    <Check className="w-3.5 h-3.5 text-emerald-600" aria-hidden="true" />
+                    전체 인증번호 복사됨
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                    전체 인증번호 복사
+                  </>
+                )}
+              </button>
               <button
                 type="button"
                 onClick={onPreviewTeacherMode}
@@ -895,7 +959,7 @@ export const SetupView: React.FC<SetupViewProps> = ({
                 <div>
                   <h3 className="text-sm font-bold text-indigo-950 flex items-center gap-2 flex-wrap">
                     담임교사 공동작업 접속 링크 생성
-                    {roomId && (
+                    {roomId && isRoomConnected && (
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-bold text-emerald-800 bg-emerald-100 border border-emerald-200 rounded-full">
                         <Users className="w-3 h-3" aria-hidden="true" />
                         공동작업 방 활성화됨{lastSyncedAt ? ` · 동기화 ${lastSyncedAt}` : ''}
@@ -909,7 +973,17 @@ export const SetupView: React.FC<SetupViewProps> = ({
               </div>
 
               <div className="flex flex-wrap items-center gap-2 shrink-0">
-                {roomId && (
+                {(!roomId || !isRoomConnected) && (
+                  <button
+                    type="button"
+                    onClick={onReconnectRoom}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-amber-900 bg-amber-100 border border-amber-300 hover:bg-amber-200 rounded-lg transition-colors whitespace-nowrap"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                    {roomId ? '관리자 비밀번호로 방 다시 연결' : '기존 방 불러오기'}
+                  </button>
+                )}
+                {roomId && isRoomConnected && (
                   <button
                     type="button"
                     disabled={isSyncingRoom}
@@ -925,7 +999,12 @@ export const SetupView: React.FC<SetupViewProps> = ({
                 )}
                 <button
                   type="button"
-                  disabled={isCreatingRoom}
+                  disabled={isCreatingRoom || !config.schoolVerified || !config.schoolCode}
+                  title={
+                    !config.schoolVerified
+                      ? '먼저 상단에서 교육부(NEIS) 초등학교 검색 및 인증을 완료해 주세요.'
+                      : '학교 행정표준코드가 결합된 격리 공동작업 링크 생성'
+                  }
                   onClick={onCreateInviteLink}
                   className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 rounded-lg shadow-2xs transition-colors whitespace-nowrap"
                 >
@@ -933,6 +1012,11 @@ export const SetupView: React.FC<SetupViewProps> = ({
                     <>
                       <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
                       링크 생성 중...
+                    </>
+                  ) : !config.schoolVerified ? (
+                    <>
+                      <Link2 className="w-3.5 h-3.5" aria-hidden="true" />
+                      학교 인증 후 링크 생성
                     </>
                   ) : (
                     <>
@@ -944,7 +1028,12 @@ export const SetupView: React.FC<SetupViewProps> = ({
               </div>
             </div>
 
-            {roomInviteUrl && (
+            {roomId && !isRoomConnected && (
+              <p className="text-xs font-semibold text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                공동작업 방이 서버에 있지만 현재 연결이 끊긴 상태입니다. 담임 입력 내용을 받으려면 관리자 비밀번호로 다시 연결해 주세요.
+              </p>
+            )}
+            {roomInviteUrl && isRoomConnected && (
               <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 bg-white border border-indigo-200 rounded-xl p-2.5">
                 <input
                   type="text"
@@ -1063,7 +1152,7 @@ export const SetupView: React.FC<SetupViewProps> = ({
                     </td>
                     <td className="py-3 px-4">
                       {canSeeAuthCode && hr.authCode ? (
-                        <div className="inline-flex items-center gap-2">
+                        <div className="inline-flex items-center gap-1.5">
                           <code className="font-mono text-sm font-bold tracking-[0.2em] text-indigo-700 bg-indigo-50/70 px-2.5 py-1 rounded-md tabular-nums">
                             {hr.authCode}
                           </code>
@@ -1071,15 +1160,21 @@ export const SetupView: React.FC<SetupViewProps> = ({
                             type="button"
                             onClick={() => handleCopyCode(hr)}
                             title="인증번호 복사"
-                            className="p-1.5 text-slate-500 hover:text-indigo-700 hover:bg-indigo-50 rounded-md transition-colors"
+                            className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-indigo-700 bg-white border border-indigo-200 hover:bg-indigo-50 rounded-md transition-colors whitespace-nowrap"
                           >
                             {isCopied ? (
-                              <Check
-                                className="w-3.5 h-3.5 text-emerald-600"
-                                aria-hidden="true"
-                              />
+                              <>
+                                <Check
+                                  className="w-3 h-3 text-emerald-600"
+                                  aria-hidden="true"
+                                />
+                                복사됨
+                              </>
                             ) : (
-                              <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                              <>
+                                <Copy className="w-3 h-3" aria-hidden="true" />
+                                인증번호 복사
+                              </>
                             )}
                           </button>
                           {isMainAdminUser && (
@@ -1178,7 +1273,7 @@ export const SetupView: React.FC<SetupViewProps> = ({
               초기 샘플 데이터로 복원하시겠습니까?
             </h3>
             <p className="text-sm text-slate-600 leading-relaxed">
-              현재 수정된 학교 정보, 반편성 기준, 담임 설정 및 학생 평가 내역이 모두 초기화되고 새말초등학교 3학년 6개 반(129명) 샘플 데이터로 되돌아갑니다.
+              현재 수정된 학교 정보, 반편성 기준, 담임 설정 및 학생 평가 내역이 모두 초기화되고 샘플초등학교 3학년 6개 반(129명) 샘플 데이터로 되돌아갑니다.
             </p>
             <div className="flex items-center justify-end gap-2 pt-2">
               <button

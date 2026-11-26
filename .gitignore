@@ -1,0 +1,30 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+build/
+dist/
+coverage/
+.vercel/
+
+# Environment variables & secrets (NEVER commit)
+.env
+.env.*
+.env.local
+.env.*.local
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+
+# OS, Editor & Archives
+.DS_Store
+Thumbs.db
+*.log
+*.zip
+.idea/
+.vscode/
+
+# Preview/temporary uploaded assets
+public/assets/aistudio/

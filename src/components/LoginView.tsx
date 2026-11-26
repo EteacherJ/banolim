@@ -2,12 +2,19 @@ import React, { useEffect, useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
+  FileLock2,
   KeyRound,
   Loader2,
   Lock,
   ShieldCheck,
 } from 'lucide-react';
-import { HomeroomClass, SchoolConfig, Student } from '../types/classAssignment';
+import {
+  HomeroomClass,
+  NeisSchoolInfo,
+  SchoolConfig,
+  Student,
+} from '../types/classAssignment';
+import { SchoolSearchPanel } from './SchoolSearchPanel';
 
 interface LoginViewProps {
   config: SchoolConfig;
@@ -16,6 +23,8 @@ interface LoginViewProps {
   prefillClassId: string | null;
   isMainAdminUser: boolean;
   isConnectedRoom: boolean;
+  onSelectSchool: (school: NeisSchoolInfo) => void;
+  onOpenRestoreBackup: () => void;
   onAuthenticateWithCode: (
     authCode: string
   ) => Promise<{ ok: boolean; error?: string }>;
@@ -28,6 +37,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
   prefillClassId,
   isMainAdminUser,
   isConnectedRoom,
+  onSelectSchool,
+  onOpenRestoreBackup,
   onAuthenticateWithCode,
 }) => {
   const [selectedClassId, setSelectedClassId] = useState<string>(
@@ -36,6 +47,10 @@ export const LoginView: React.FC<LoginViewProps> = ({
   const [codeInput, setCodeInput] = useState<string>('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  const isSchoolVerified = Boolean(
+    isConnectedRoom || (config.schoolVerified && config.schoolCode)
+  );
 
   useEffect(() => {
     if (prefillClassId && homerooms.some((h) => h.id === prefillClassId)) {
@@ -60,6 +75,12 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!isSchoolVerified) {
+      setErrorMsg(
+        '먼저 상단의 교육부(NEIS) 초등학교 검색에서 소속 초등학교를 선택·인증해 주세요.'
+      );
+      return;
+    }
     if (codeInput.length !== 6) {
       setErrorMsg('6자리 숫자 인증번호를 모두 입력해 주세요.');
       return;
@@ -93,7 +114,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
       : null;
 
   return (
-    <main className="flex-1 max-w-[1360px] w-full mx-auto px-6 lg:px-8 py-10 flex items-start md:items-center justify-center">
+    <main className="flex-1 max-w-[1360px] w-full mx-auto px-6 lg:px-8 py-8 flex items-start md:items-center justify-center">
       <div
         className={
           isMainAdminUser
@@ -101,11 +122,11 @@ export const LoginView: React.FC<LoginViewProps> = ({
             : 'w-full max-w-xl mx-auto'
         }
       >
-        {/* Authentication Form: Main Admin sees 7 cols alongside directory; Teachers see ONLY this card (Item 3) */}
+        {/* Authentication Form */}
         <section
           className={`${
             isMainAdminUser ? 'lg:col-span-7' : 'w-full shadow-sm'
-          } bg-white border border-slate-200 rounded-xl p-8 flex flex-col justify-between space-y-6`}
+          } bg-white border border-slate-200 rounded-xl p-7 flex flex-col justify-between space-y-5`}
         >
           <div className="space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -127,11 +148,19 @@ export const LoginView: React.FC<LoginViewProps> = ({
               </h1>
             </div>
             <p className="text-sm text-slate-600 leading-relaxed">
-              메인 관리자에게 부여받은 6자리 인증번호를 입력하면 담당 학급이 자동 인식되어 학생 명단 입력 및 평가·순위 화면으로 이동합니다.
+              소속 초등학교를 교육부(NEIS) 기준으로 인증한 뒤, 메인 관리자에게 부여받은 6자리 인증번호를 입력해 담당 학급 평가를 시작합니다.
             </p>
           </div>
 
-          <form onSubmit={handleSubmit} className="space-y-5">
+          {/* Mandatory NEIS Elementary School Search & Verification */}
+          <SchoolSearchPanel
+            config={config}
+            canEdit={!isConnectedRoom}
+            compact
+            onSelectSchool={onSelectSchool}
+          />
+
+          <form onSubmit={handleSubmit} className="space-y-4">
             {isMainAdminUser && (
               <div>
                 <label
@@ -178,7 +207,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 type="text"
                 inputMode="numeric"
                 autoComplete="one-time-code"
-                autoFocus
+                autoFocus={isSchoolVerified}
                 maxLength={6}
                 value={codeInput}
                 onChange={(e) => handleCodeChange(e.target.value)}
@@ -199,7 +228,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
             <button
               type="submit"
-              disabled={submitting || codeInput.length !== 6}
+              disabled={submitting || codeInput.length !== 6 || !isSchoolVerified}
               className="w-full inline-flex items-center justify-center gap-2 py-3 px-4 text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 rounded-lg transition-colors"
             >
               {submitting ? (
@@ -207,6 +236,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
                   <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
                   인증 확인 중...
                 </>
+              ) : !isSchoolVerified ? (
+                <>교육부(NEIS) 초등학교 인증을 먼저 완료해 주세요</>
               ) : (
                 <>
                   인증하고 내 반 평가 시작하기
@@ -215,9 +246,31 @@ export const LoginView: React.FC<LoginViewProps> = ({
               )}
             </button>
           </form>
+
+          {/* Main Admin Encrypted Backup Restore Entry (.smartclass) */}
+          {!isConnectedRoom && (
+            <div className="pt-4 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3">
+              <div className="text-xs text-slate-600">
+                <p className="font-semibold text-slate-800">
+                  이전 암호화 백업 파일이 있으신가요?
+                </p>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  메인 관리자 비밀번호로 암호화된 작업 파일을 안전하게 복원할 수 있습니다.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={onOpenRestoreBackup}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-indigo-800 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-lg transition-colors whitespace-nowrap shrink-0"
+              >
+                <FileLock2 className="w-3.5 h-3.5" aria-hidden="true" />
+                암호화 백업 파일(.smartclass) 불러오기
+              </button>
+            </div>
+          )}
         </section>
 
-        {/* Right: Homeroom Directory & Quick Fill Helper — ONLY visible to Main Admin (Item 3) */}
+        {/* Right: Homeroom Directory & Quick Fill Helper — ONLY visible to Main Admin */}
         {isMainAdminUser && (
           <aside className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-6 flex flex-col justify-between space-y-4">
             <div className="space-y-1">
@@ -231,11 +284,11 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 </span>
               </div>
               <p className="text-xs text-slate-500">
-                메인 관리자 점검 시 아래 학급을 클릭하면 해당 반 인증번호가 입력란에 자동 채워집니다. (일반 담임교사에게는 왼쪽 로그인 창만 표시됩니다.)
+                메인 관리자 점검 시 아래 학급을 클릭하면 해당 반의 동적 6자리 인증번호가 입력란에 자동 채워집니다. (일반 담임교사에게는 왼쪽 로그인 창만 표시됩니다.)
               </p>
             </div>
 
-            <div className="divide-y divide-slate-200 border-y border-slate-200 flex-1 overflow-y-auto max-h-[340px]">
+            <div className="divide-y divide-slate-200 border-y border-slate-200 flex-1 overflow-y-auto max-h-[380px]">
               {homerooms.map((hr) => {
                 const count = students.filter((s) => s.homeroomId === hr.id).length;
                 const isSelected = selectedClassId === hr.id;
@@ -294,7 +347,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
             </div>
 
             <p className="text-xs text-slate-500 leading-relaxed">
-              인증번호 및 담임교사 공동작업 접속 링크는{' '}
+              인증번호 복사·재발급 및 담임교사 공동작업 접속 링크는{' '}
               <strong className="font-semibold text-slate-700">1. 학교·담임 설정</strong> 탭에서 관리할 수 있습니다.
             </p>
           </aside>

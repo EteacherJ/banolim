@@ -22,19 +22,24 @@ export interface AnalyzePlanInput {
 }
 
 const MAX_TEXT_LENGTH = 30000;
-const MAX_PDF_BYTES = 10 * 1024 * 1024; // 10 MB
+const MAX_PDF_BYTES = 3 * 1024 * 1024; // 3 MB (Vercel 함수 요청 한도 4.5MB 이내)
 
 // Simple in-memory sliding-window rate limiter per client IP
 const RATE_LIMIT_WINDOW_MS = 60_000;
 const RATE_LIMIT_MAX_REQUESTS = 15;
+const MAX_TRACKED_CLIENTS = 5000;
 const rateBuckets = new Map<string, number[]>();
 
-export function checkRateLimit(clientKey: string): boolean {
+export function checkRateLimit(
+  clientKey: string,
+  maxRequests: number = RATE_LIMIT_MAX_REQUESTS
+): boolean {
   const now = Date.now();
+  if (rateBuckets.size > MAX_TRACKED_CLIENTS) rateBuckets.clear();
   const timestamps = (rateBuckets.get(clientKey) ?? []).filter(
     (ts) => now - ts < RATE_LIMIT_WINDOW_MS
   );
-  if (timestamps.length >= RATE_LIMIT_MAX_REQUESTS) {
+  if (timestamps.length >= maxRequests) {
     rateBuckets.set(clientKey, timestamps);
     return false;
   }
@@ -90,7 +95,7 @@ export async function analyzeClassAssignmentPlan(
     const decodedBuffer = Buffer.from(rawBase64, 'base64');
     if (decodedBuffer.length === 0 || decodedBuffer.length > MAX_PDF_BYTES) {
       throw new PlanAnalyzerError(
-        'PDF 파일 크기는 최대 10MB 이하만 업로드할 수 있습니다.',
+        'PDF 파일 크기는 최대 3MB 이하만 업로드할 수 있습니다.',
         413
       );
     }
@@ -134,15 +139,10 @@ export async function analyzeClassAssignmentPlan(
 
   const ai = new GoogleGenAI({
     apiKey,
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
-    },
   });
 
   const response = await ai.models.generateContent({
-    model: 'gemini-4-hydrogen',
+    model: process.env.GEMINI_MODEL?.trim() || 'gemini-3.5-flash',
     contents: { parts },
     config: {
       systemInstruction:

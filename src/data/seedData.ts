@@ -1,11 +1,17 @@
 import { HomeroomClass, SchoolConfig, Student } from '../types/classAssignment';
 import {
   DEFAULT_PLAN_RULES,
+  generateAuthCode,
   runBalancedAssignment,
 } from '../utils/assignmentEngine';
 
 export const DEFAULT_SCHOOL_CONFIG: SchoolConfig = {
-  schoolName: '새말초등학교',
+  schoolName: '샘플초등학교',
+  schoolCode: '',
+  eduOfficeCode: '',
+  eduOfficeName: '',
+  schoolRoadAddress: '',
+  schoolVerified: false,
   gradeLabel: '3학년 (진급 반편성)',
   currentClassCount: 6,
   classCount: 6,
@@ -26,7 +32,7 @@ export const DEFAULT_HOMEROOMS: HomeroomClass[] = [
   {
     id: 'class-1',
     classNumber: 1,
-    teacherName: '정지훈',
+    teacherName: '김하늘',
     authCode: '482910',
     status: 'submitted',
     submittedAt: '2026-11-23 14:10',
@@ -34,7 +40,7 @@ export const DEFAULT_HOMEROOMS: HomeroomClass[] = [
   {
     id: 'class-2',
     classNumber: 2,
-    teacherName: '이정민',
+    teacherName: '이바다',
     authCode: '739104',
     status: 'submitted',
     submittedAt: '2026-11-23 14:25',
@@ -42,7 +48,7 @@ export const DEFAULT_HOMEROOMS: HomeroomClass[] = [
   {
     id: 'class-3',
     classNumber: 3,
-    teacherName: '양서정',
+    teacherName: '박구름',
     authCode: '195827',
     status: 'submitted',
     submittedAt: '2026-11-23 15:02',
@@ -50,7 +56,7 @@ export const DEFAULT_HOMEROOMS: HomeroomClass[] = [
   {
     id: 'class-4',
     classNumber: 4,
-    teacherName: '임란아',
+    teacherName: '최노을',
     authCode: '604218',
     status: 'submitted',
     submittedAt: '2026-11-23 15:18',
@@ -58,14 +64,14 @@ export const DEFAULT_HOMEROOMS: HomeroomClass[] = [
   {
     id: 'class-5',
     classNumber: 5,
-    teacherName: '김지현',
+    teacherName: '정햇살',
     authCode: '851392',
     status: 'in_progress',
   },
   {
     id: 'class-6',
     classNumber: 6,
-    teacherName: '박민수',
+    teacherName: '한별',
     authCode: '317649',
     status: 'submitted',
     submittedAt: '2026-11-23 15:40',
@@ -536,6 +542,17 @@ export function createInitialSeedData(): {
     DEFAULT_SCHOOL_CONFIG.planRules
   );
 
+  // Dynamically generate cryptographically secure 6-digit auth codes on every fresh load
+  const usedCodes = new Set<string>();
+  const dynamicHomerooms: HomeroomClass[] = DEFAULT_HOMEROOMS.map((h) => {
+    const dynamicCode = generateAuthCode(usedCodes);
+    usedCodes.add(dynamicCode);
+    return {
+      ...h,
+      authCode: dynamicCode,
+    };
+  });
+
   return {
     config: {
       ...DEFAULT_SCHOOL_CONFIG,
@@ -545,7 +562,7 @@ export function createInitialSeedData(): {
         summaryBullets: [...DEFAULT_SCHOOL_CONFIG.planRules.summaryBullets],
       },
     },
-    homerooms: DEFAULT_HOMEROOMS.map((h) => ({ ...h })),
+    homerooms: dynamicHomerooms,
     students: assignedStudents,
   };
 }

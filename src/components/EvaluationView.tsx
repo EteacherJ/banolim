@@ -35,6 +35,7 @@ import {
   RELATION_LABELS,
 } from '../utils/assignmentEngine';
 import { RankedStudent } from '../types/classAssignment';
+import { maskStudentName } from '../utils/cryptoBackup';
 
 interface EvaluationViewProps {
   config: SchoolConfig;
@@ -42,6 +43,7 @@ interface EvaluationViewProps {
   activeHomeroomId: string;
   students: Student[];
   isMainAdminUser: boolean;
+  maskStudentNames: boolean;
   onSwitchHomeroom: (homeroomId: string) => void;
   onUpdateStudent: (studentId: string, updater: (prev: Student) => Student) => void;
   onAddStudent: (homeroomId: string) => string;
@@ -78,6 +80,7 @@ export const EvaluationView: React.FC<EvaluationViewProps> = ({
   activeHomeroomId,
   students,
   isMainAdminUser,
+  maskStudentNames,
   onSwitchHomeroom,
   onUpdateStudent,
   onAddStudent,
@@ -93,6 +96,7 @@ export const EvaluationView: React.FC<EvaluationViewProps> = ({
   onRestoreOriginalScore,
   onSubmitHomeroom,
 }) => {
+  const formatName = (raw: string) => maskStudentName(raw, maskStudentNames);
   const [searchQuery, setSearchQuery] = useState('');
   const [filterMode, setFilterMode] = useState<EvalFilter>('all');
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
@@ -560,7 +564,7 @@ export const EvaluationView: React.FC<EvaluationViewProps> = ({
               className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors whitespace-nowrap"
             >
               <Check className="w-3.5 h-3.5" aria-hidden="true" />
-              최종 반영 (학년 전체 탭 이동)
+              {isMainAdminUser ? '최종 반영 (학년 전체 탭 이동)' : '최종 반영 (제출)'}
             </button>
           </div>
         </div>
@@ -728,7 +732,7 @@ export const EvaluationView: React.FC<EvaluationViewProps> = ({
                               <button
                                 type="button"
                                 onClick={() => handleFocusStudentRow(cell.student.id)}
-                                title={`${panel.key === 'M' ? '남학생' : '여학생'} ${cell.seqOrder}위 편성 · ${cell.student.name} (종합 ${cell.compositeScore.toFixed(2)}점${cell.isTied ? ' · 동점' : ''})`}
+                                title={`${panel.key === 'M' ? '남학생' : '여학생'} ${cell.seqOrder}위 편성 · ${formatName(cell.student.name)} (종합 ${cell.compositeScore.toFixed(2)}점${cell.isTied ? ' · 동점' : ''})`}
                                 className={`w-full inline-flex items-center justify-center gap-1 px-1.5 py-1 rounded-md border text-[11px] font-bold transition-colors truncate ${
                                   cell.isManualOverride
                                     ? 'bg-amber-100 border-amber-400 text-amber-950'
@@ -749,7 +753,7 @@ export const EvaluationView: React.FC<EvaluationViewProps> = ({
                                   {cell.seqOrder}.
                                 </span>
                                 <span className="truncate">
-                                  {cell.student.name || '(미입력)'}
+                                  {cell.student.name ? formatName(cell.student.name) : '(미입력)'}
                                 </span>
                               </button>
                             </td>
@@ -1032,26 +1036,37 @@ export const EvaluationView: React.FC<EvaluationViewProps> = ({
                                 }`}
                               />
 
-                              <input
-                                type="text"
-                                value={student.name}
-                                onChange={(e) =>
-                                  onUpdateStudent(student.id, (prev) => ({
-                                    ...prev,
-                                    name: e.target.value,
-                                  }))
-                                }
-                                aria-label={`${student.number}번 학생 이름`}
-                                className={`w-[74px] px-1.5 py-1 text-xs font-bold bg-transparent border border-transparent hover:border-slate-300 focus:bg-white focus:border-indigo-500 rounded ${
-                                  isMale ? 'text-sky-950' : 'text-rose-950'
-                                }`}
-                              />
+                              {maskStudentNames ? (
+                                <span
+                                  title="실명 가리기 활성화 중 (상단 [실명 가림 ON] 버튼으로 해제 가능)"
+                                  className={`w-[74px] px-1.5 py-1 text-xs font-bold truncate select-none ${
+                                    isMale ? 'text-sky-950' : 'text-rose-950'
+                                  }`}
+                                >
+                                  {student.name ? formatName(student.name) : '(미입력)'}
+                                </span>
+                              ) : (
+                                <input
+                                  type="text"
+                                  value={student.name}
+                                  onChange={(e) =>
+                                    onUpdateStudent(student.id, (prev) => ({
+                                      ...prev,
+                                      name: e.target.value,
+                                    }))
+                                  }
+                                  aria-label={`${student.number}번 학생 이름`}
+                                  className={`w-[74px] px-1.5 py-1 text-xs font-bold bg-transparent border border-transparent hover:border-slate-300 focus:bg-white focus:border-indigo-500 rounded ${
+                                    isMale ? 'text-sky-950' : 'text-rose-950'
+                                  }`}
+                                />
+                              )}
                             </div>
                             {adj && (
                               <div className="pl-10 flex items-center gap-1.5 text-[10px] text-amber-900">
                                 <span
                                   className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-200/80 border border-amber-400 font-bold"
-                                  title={`${getClassDisplayName(adj.fromClassNumber, useKoreanNames)}→${getClassDisplayName(adj.toClassNumber, useKoreanNames)} 변경으로 점수 자동 조정 (${adj.previousScore.toFixed(2)}→${adj.newScore.toFixed(2)})${adj.swappedWithName ? ` · ${adj.swappedWithName} 맞교환` : ''}`}
+                                  title={`${getClassDisplayName(adj.fromClassNumber, useKoreanNames)}→${getClassDisplayName(adj.toClassNumber, useKoreanNames)} 변경으로 점수 자동 조정 (${adj.previousScore.toFixed(2)}→${adj.newScore.toFixed(2)})${adj.swappedWithName ? ` · ${formatName(adj.swappedWithName)} 맞교환` : ''}`}
                                 >
                                   <ArrowLeftRight className="w-2.5 h-2.5" aria-hidden="true" />
                                   {getClassDisplayName(adj.fromClassNumber, useKoreanNames)}→
@@ -1274,7 +1289,7 @@ export const EvaluationView: React.FC<EvaluationViewProps> = ({
                                   {student.relations
                                     .map(
                                       (r) =>
-                                        `${RELATION_LABELS[r.type]}:${r.targetName}`
+                                        `${RELATION_LABELS[r.type]}:${formatName(r.targetName)}`
                                     )
                                     .join(' · ')}
                                 </span>
@@ -1293,7 +1308,7 @@ export const EvaluationView: React.FC<EvaluationViewProps> = ({
                           <button
                             type="button"
                             onClick={() => onDeleteStudent(student.id)}
-                            title={`${student.name} 삭제`}
+                            title={`${formatName(student.name)} 삭제`}
                             className="p-1 text-slate-400 hover:text-rose-600 rounded transition-colors"
                           >
                             <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
@@ -1507,7 +1522,11 @@ export const EvaluationView: React.FC<EvaluationViewProps> = ({
                                           <span className="text-[10px] opacity-75">
                                             {block.rank}-{idx + 1}
                                           </span>
-                                          <span>{entry.student.name || '(미입력)'}</span>
+                                          <span>
+                                            {entry.student.name
+                                              ? formatName(entry.student.name)
+                                              : '(미입력)'}
+                                          </span>
                                           <span className="text-[10px] opacity-85">
                                             ({getClassDisplayName(liveCls, useKoreanNames)})
                                           </span>
@@ -1690,7 +1709,9 @@ export const EvaluationView: React.FC<EvaluationViewProps> = ({
                                                   className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-bold border truncate ${sec.genderBadgeClass}`}
                                                 >
                                                   <span>
-                                                    {student.name || '(이름 미입력)'}
+                                                    {student.name
+                                                      ? formatName(student.name)
+                                                      : '(이름 미입력)'}
                                                   </span>
                                                 </span>
                                                 {adj && (
@@ -1871,7 +1892,9 @@ export const EvaluationView: React.FC<EvaluationViewProps> = ({
                                     <span
                                       className={`text-sm font-bold truncate ${sec.nameColor}`}
                                     >
-                                      {student.name || '(이름 미입력)'}
+                                      {student.name
+                                        ? formatName(student.name)
+                                        : '(이름 미입력)'}
                                     </span>
                                     {rank === 1 && (
                                       <span
@@ -1911,7 +1934,7 @@ export const EvaluationView: React.FC<EvaluationViewProps> = ({
                                       <>
                                         <span className="mx-1 text-slate-300">·</span>
                                         <span className="font-semibold text-amber-900">
-                                          {adj.swappedWithName} 맞교환
+                                          {formatName(adj.swappedWithName)} 맞교환
                                         </span>
                                       </>
                                     )}
@@ -1962,7 +1985,7 @@ export const EvaluationView: React.FC<EvaluationViewProps> = ({
                                           {student.relations
                                             .map(
                                               (r) =>
-                                                `${RELATION_LABELS[r.type]}(${r.targetName})`
+                                                `${RELATION_LABELS[r.type]}(${formatName(r.targetName)})`
                                             )
                                             .join(', ')}
                                         </span>
@@ -2045,7 +2068,7 @@ export const EvaluationView: React.FC<EvaluationViewProps> = ({
                   id="relation-modal-title"
                   className="text-base font-bold text-slate-900"
                 >
-                  {relationModalStudent.name} · 분리·쌍생아 조건 및 비고
+                  {formatName(relationModalStudent.name)} · 분리·쌍생아 조건 및 비고
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
                   쌍생아는 학부모(보호자) 사전 확인 의견에 따라 동일/분리를 선택해 주세요.
@@ -2080,7 +2103,7 @@ export const EvaluationView: React.FC<EvaluationViewProps> = ({
                         </strong>
                         <span className="mx-1.5 text-slate-300">·</span>
                         <span className="text-slate-700">
-                          대상 학생: {rel.targetName}
+                          대상 학생: {formatName(rel.targetName)}
                         </span>
                       </span>
                       <button
@@ -2168,7 +2191,7 @@ export const EvaluationView: React.FC<EvaluationViewProps> = ({
                         }`}
                       >
                         <span>
-                          {cand.name} ({cand.gender === 'M' ? '남' : '여'})
+                          {formatName(cand.name)} ({cand.gender === 'M' ? '남' : '여'})
                         </span>
                         <span className="text-[11px] text-slate-500">
                           기존 {hr?.classNumber ?? '-'}반

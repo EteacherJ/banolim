@@ -39,6 +39,7 @@ import {
   RELATION_LABELS,
 } from '../utils/assignmentEngine';
 import { SpecialTraitsChartPanel } from './SpecialTraitsChartPanel';
+import { maskStudentName, maskStudentNamesInText } from '../utils/cryptoBackup';
 
 export type MoveSyncStrategy = 'swap_sync' | 'solo_calibrate';
 
@@ -54,6 +55,7 @@ interface GradeBoardViewProps {
   students: Student[];
   classStats: NewClassStats[];
   conflicts: ConflictAlert[];
+  maskStudentNames: boolean;
   canUndo: boolean;
   undoSteps: UndoHistoryItem[];
   redoCount: number;
@@ -93,6 +95,7 @@ export const GradeBoardView: React.FC<GradeBoardViewProps> = ({
   students,
   classStats,
   conflicts,
+  maskStudentNames,
   canUndo,
   undoSteps,
   redoCount,
@@ -106,6 +109,14 @@ export const GradeBoardView: React.FC<GradeBoardViewProps> = ({
   onRedo,
   onExportExcel,
 }) => {
+  const allStudentNames = useMemo(
+    () => students.map((s) => s.name).filter((n) => n.trim().length > 0),
+    [students]
+  );
+  const formatName = (raw: string) => maskStudentName(raw, maskStudentNames);
+  const formatText = (raw: string) =>
+    maskStudentNamesInText(raw, allStudentNames, maskStudentNames);
+
   const [editMode, setEditMode] = useState(true);
   const [moveStrategy, setMoveStrategy] = useState<MoveSyncStrategy>('swap_sync');
   const [syncScoresOnManualSwap, setSyncScoresOnManualSwap] = useState(true);
@@ -838,7 +849,7 @@ export const GradeBoardView: React.FC<GradeBoardViewProps> = ({
                               </span>
                             </div>
                             <p className="text-xs font-medium text-slate-800 group-hover:text-indigo-900 mt-1 truncate">
-                              {step.label}
+                              {formatText(step.label)}
                             </p>
                           </div>
                           <span className="shrink-0 text-[11px] font-semibold text-indigo-600 opacity-75 group-hover:opacity-100 mt-1">
@@ -1053,7 +1064,7 @@ export const GradeBoardView: React.FC<GradeBoardViewProps> = ({
                 className="flex flex-wrap items-center justify-between gap-2 text-xs"
               >
                 <span className="font-medium text-rose-900">
-                  [{CONFLICT_LABELS[alert.type]}] {alert.message}
+                  [{CONFLICT_LABELS[alert.type]}] {formatText(alert.message)}
                 </span>
                 <button
                   type="button"
@@ -1588,7 +1599,7 @@ export const GradeBoardView: React.FC<GradeBoardViewProps> = ({
                                 {idx + 1}.
                               </span>
                               <span className="font-bold text-slate-900 truncate">
-                                {student.name}
+                                {formatName(student.name)}
                               </span>
                               <span
                                 className={`text-[10px] font-bold px-1 rounded shrink-0 ${
@@ -1611,7 +1622,7 @@ export const GradeBoardView: React.FC<GradeBoardViewProps> = ({
                               <ArrowLeftRight className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
                               <span className="truncate">
                                 점수동기화 ({adj.previousScore.toFixed(1)}→{adj.newScore.toFixed(1)}
-                                {adj.swappedWithName ? ` · ${adj.swappedWithName}` : ''})
+                                {adj.swappedWithName ? ` · ${formatName(adj.swappedWithName)}` : ''})
                               </span>
                             </div>
                           )}
@@ -1654,7 +1665,7 @@ export const GradeBoardView: React.FC<GradeBoardViewProps> = ({
                                       : 'text-amber-800'
                                   }`}
                                 >
-                                  {RELATION_LABELS[rel.type]}({rel.targetName})
+                                  {RELATION_LABELS[rel.type]}({formatName(rel.targetName)})
                                 </span>
                               ))}
                             </div>
@@ -1694,7 +1705,7 @@ export const GradeBoardView: React.FC<GradeBoardViewProps> = ({
                             >
                               <div className="flex items-center justify-between gap-1.5">
                                 <span className="font-bold text-slate-800 truncate">
-                                  {student.name}{' '}
+                                  {formatName(student.name)}{' '}
                                   <span
                                     className={`text-[11px] font-medium ${
                                       student.gender === 'M'
@@ -1746,7 +1757,7 @@ export const GradeBoardView: React.FC<GradeBoardViewProps> = ({
                   id="student-detail-title"
                   className="text-lg font-bold text-slate-900 mt-0.5"
                 >
-                  {selectedStudent.name}{' '}
+                  {formatName(selectedStudent.name)}{' '}
                   <span
                     className={`text-sm font-medium ${
                       selectedStudent.gender === 'M'
@@ -1813,14 +1824,14 @@ export const GradeBoardView: React.FC<GradeBoardViewProps> = ({
                 <strong className="text-slate-900">분리·쌍생아 조건:</strong>{' '}
                 {selectedStudent.relations.length > 0
                   ? selectedStudent.relations
-                      .map((r) => `${RELATION_LABELS[r.type]}: ${r.targetName}`)
+                      .map((r) => `${RELATION_LABELS[r.type]}: ${formatName(r.targetName)}`)
                       .join(' · ')
                   : '해당 없음'}
               </p>
               {selectedStudent.note && (
                 <p className="text-slate-600">
                   <strong className="text-slate-900">비고(조정 사유):</strong>{' '}
-                  {selectedStudent.note}
+                  {formatText(selectedStudent.note)}
                 </p>
               )}
             </div>
@@ -1863,7 +1874,7 @@ export const GradeBoardView: React.FC<GradeBoardViewProps> = ({
                 </p>
                 {selectedStudent.scoreAdjustment.swappedWithName && (
                   <p className="text-amber-800">
-                    맞교환 대상: <strong>{selectedStudent.scoreAdjustment.swappedWithName}</strong> 학생과 위치·점수 동시 교환
+                    맞교환 대상: <strong>{formatName(selectedStudent.scoreAdjustment.swappedWithName)}</strong> 학생과 위치·점수 동시 교환
                   </p>
                 )}
               </div>
@@ -1972,7 +1983,7 @@ export const GradeBoardView: React.FC<GradeBoardViewProps> = ({
                           </span>
                         ) : autoPartner ? (
                           <span className="block text-[10px] text-slate-500 truncate tabular-nums">
-                            ↔ {autoPartner.name} ({calculateCompositeScore(autoPartner, config.weights).toFixed(1)}점)
+                            ↔ {formatName(autoPartner.name)} ({calculateCompositeScore(autoPartner, config.weights).toFixed(1)}점)
                           </span>
                         ) : calibrated ? (
                           <span className="block text-[10px] text-amber-800 truncate tabular-nums">
@@ -2050,7 +2061,7 @@ export const GradeBoardView: React.FC<GradeBoardViewProps> = ({
                       className="w-full px-3 py-2 text-left text-xs flex items-center justify-between hover:bg-indigo-50 transition-colors"
                     >
                       <span className="font-medium text-slate-900">
-                        {cand.name}{' '}
+                        {formatName(cand.name)}{' '}
                         <span
                           className={
                             cand.gender === 'M' ? 'text-sky-700 font-semibold' : 'text-rose-600 font-semibold'
@@ -2188,9 +2199,9 @@ export const GradeBoardView: React.FC<GradeBoardViewProps> = ({
                         </button>
                       )}
                     </div>
-                    <p className="text-slate-700">{item.detail}</p>
+                    <p className="text-slate-700">{formatText(item.detail)}</p>
                     <p className="text-[11px] font-semibold text-indigo-900 bg-white/85 border border-slate-200/80 rounded px-2 py-1">
-                      권장 조치: {item.recommendation}
+                      권장 조치: {formatText(item.recommendation)}
                     </p>
                   </div>
                 ))}

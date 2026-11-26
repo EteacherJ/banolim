@@ -98,8 +98,21 @@ export type UserRole = 'admin' | 'teacher';
 
 export type AutoLockMinutes = 5 | 10 | 20;
 
+export interface NeisSchoolInfo {
+  schoolCode: string;      // 행정표준코드 (SD_SCHUL_CODE, 7자리)
+  eduOfficeCode: string;   // 시도교육청코드 (ATPT_OFCDC_SC_CODE)
+  eduOfficeName: string;   // 시도교육청명 (ATPT_OFCDC_SC_NM)
+  schoolName: string;      // 학교명 (SCHUL_NM)
+  roadAddress: string;     // 도로명주소 (ORG_RDNMA)
+}
+
 export interface SchoolConfig {
   schoolName: string;
+  schoolCode?: string;         // NEIS 행정표준코드 (SD_SCHUL_CODE) - 타 학교 데이터 격리 키
+  eduOfficeCode?: string;      // NEIS 시도교육청코드
+  eduOfficeName?: string;      // 시도교육청명
+  schoolRoadAddress?: string;  // 도로명주소
+  schoolVerified?: boolean;    // NEIS 초등학교 인증 완료 여부
   gradeLabel: string;
   currentClassCount: number; // 현재 학급 수 (기존 반 담임·인증번호 수, 2~12)
   classCount: number;        // 편성예정 학급 수 (가, 나, 다... 목표 학급 수, 2~12)

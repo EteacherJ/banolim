@@ -73,13 +73,31 @@ export function getClassDisplayName(
 }
 
 export function generateAuthCode(existingCodes: Set<string>): string {
-  for (let attempt = 0; attempt < 200; attempt++) {
-    const code = String(Math.floor(100000 + Math.random() * 900000));
+  const range = 900000; // 100000..999999
+  const maxUnbiased = Math.floor(0x100000000 / range) * range;
+  const buf = new Uint32Array(1);
+  const cryptoApi =
+    typeof globalThis !== 'undefined' ? globalThis.crypto : undefined;
+
+  const nextSixDigit = (): string => {
+    if (cryptoApi?.getRandomValues) {
+      let rand = 0;
+      do {
+        cryptoApi.getRandomValues(buf);
+        rand = buf[0];
+      } while (rand >= maxUnbiased);
+      return String(100000 + (rand % range));
+    }
+    return String(100000 + Math.floor(Math.random() * range));
+  };
+
+  for (let attempt = 0; attempt < 256; attempt++) {
+    const code = nextSixDigit();
     if (!existingCodes.has(code)) {
       return code;
     }
   }
-  return String(Math.floor(100000 + Math.random() * 900000));
+  return nextSixDigit();
 }
 
 export function calculateCompositeScore(

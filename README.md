@@ -1,144 +1,118 @@
 # 스마트 반편성 (Smart Class Assignment)
 
-초등학교 학년 진급 반편성을 공정하고 체계적으로 진행할 수 있는 웹 애플리케이션입니다.  
-학교·담임 설정부터 6자리 인증 입력, 실시간 2분할 평가·순위 산출, 학년 전체 자동 반편성 및 드래그 앤 드롭 미세 조정, 엑셀(`.xlsx`) 출력까지 하나의 흐름으로 지원합니다.
+초등학교 학년 진급 반편성을 동학년 담임교사들이 함께 진행하는 웹앱입니다.
+메인 관리자(학년부장)가 학교·학급·인증번호를 설정하고, 각 담임은 **6자리 인증번호**로 자기 반만 입력·제출합니다.
+모든 반이 제출되면 학년 전체 자동 편성 → 드래그 앤 드롭 미세 조정 → 엑셀(.xlsx) 출력 → 데이터 완전 삭제까지 한 흐름으로 진행됩니다.
 
 ---
 
-## 주요 기능
+## 1. 전체 흐름
 
-1. **1단계 · 학교·담임 설정 & 관리자 보안**
-   - 메인 관리자 초기 잠금화면(초기 비밀번호 `0000`, 잠금화면 내 개인 비밀번호 즉시 설정) 및 자동 잠금 시간(5분·10분·20분) 설정
-   - 현재 학급 수와 편성예정 학급 수(2~12반) 개별 설정 및 메인 관리자(학년부장) 지정
-   - 담임교사별 6자리 인증번호 관리(메인 관리자는 전체 열람, 일반 담임교사는 본인 학급만 열람) 및 **담임교사 공동작업 접속 링크 생성**
-   - 학교 반편성 계획서 텍스트 입력 또는 PDF 업로드를 통한 기준 자동 분석 및 규칙 적용
-2. **2단계 · 담임 인증**
-   - 일반 담임교사 접속 시 6자리 인증 로그인 창만 표시되어 본인 담당 학급 화면으로 안전하게 진입
-3. **3단계 · 담임 평가·순위**
-   - 상단 요약 바 + 남학생(자기반 시작) · 여학생(+1반 시작) 실시간 편성 현황표 화면 고정·플로팅 지원
-   - 학습·생활·사회성 가중치 반영 실시간 순위표(남/여 분리) 및 동점자 드래그/화살표 순위 조정
-   - 특수학급, ADHD, 폭력성, 기초학력부진, 난독증, 학습부진, 전출 예정, 분리/합반(쌍생아) 조건 관리
-4. **4단계 · 학년 전체 편성**
-   - 상단 제어·필터 바 화면 고정 및 가~마반별 실시간 남·여 배치 현황·기존 반별(남/여) 인원 표시
-   - 충돌·성비 편차·인원 편차·특수학급 최소인원·특이사항 과밀 감지 시 **개별 수정 알림창** 자동 안내
-   - 기존 반별 필터(`선택 반만 보기` / `전체 중 강조 보기`), 드래그 앤 드롭 이동·맞교환, 근거 점수 자동 보정, 되돌리기(Undo)
-   - `recharts` 기반 학급별 특이사항 분포 시각화 및 최종 반편성표 엑셀(`.xlsx`) 출력
+| 단계 | 누가 | 하는 일 |
+|---|---|---|
+| 1. 학교·담임 설정 | 메인 관리자 | 잠금 비밀번호 설정 → 나이스 학교 검색·인증 → 학급 수·담임명·6자리 인증번호 → **공동작업 방 만들기(관리자 비밀번호)** → 담임 접속 링크 전달 |
+| 2. 담임 인증 | 담임교사 | 링크 접속 → 6자리 인증번호 입력 (자기 반 데이터만 받음) |
+| 3. 담임 평가·순위 | 담임교사 | 학생 추가·수정, 성별, 학습·생활·사회성 점수, 특수학급·ADHD·폭력성(복수 선택), 학폭·교우 갈등 분리, 쌍생아 동일/분리 → 실시간 반 내 순위 → **최종 반영(제출)** |
+| 4. 학년 전체 편성 | 메인 관리자 | 고위험군 우선 분산 → 성별·순위 S자 배치 → 제약조건 자동 스왑 → 편집모드 드래그 앤 드롭(반별 인원·성비·특이사항 집계, 충돌 경고) → 엑셀 출력 |
+| 5. 반편성 종료 | 메인 관리자 | **백업 파일 보관 여부 선택** → (예) 암호화 백업 다운로드 → 서버 데이터 삭제 → 이 브라우저의 프로그램 데이터 전체 삭제 |
 
 ---
 
-## 기술 스택
+## 2. 개인정보 보호 설계
 
-- **Frontend**: React 19, TypeScript, Vite, Tailwind CSS v4, Recharts, Lucide React
-- **Excel Export**: `write-excel-file`
-- **Backend / Serverless API**: Express (로컬 개발·자체 호스팅) & Vercel Serverless Functions (`/api/analyze-plan`, `/api/health`)
-- **AI Plan Analysis**: Google GenAI SDK (`@google/genai`, 서버 전용)
+- **서버(Supabase) 저장 데이터 암호화**: 학생 명단·점수·특성은 Vercel 서버에서 AES-256-GCM으로 암호화한 뒤 저장합니다. Supabase 대시보드에서도 내용을 읽을 수 없습니다.
+- **DB 직접 접근 차단**: 테이블에 RLS를 켜고 정책을 두지 않아 브라우저용 키로는 접근할 수 없습니다. DB 키는 Vercel 서버 환경 변수에만 있습니다.
+- **반별 접근 제한**: 담임은 자기 반 학생 정보만 받습니다. 다른 반은 분리 조건을 걸 때 필요한 이름·번호만 보이고, 점수·특성·메모는 전달되지 않습니다. 학년 전체 편성 화면은 메인 관리자만 사용합니다.
+- **6자리 번호 대입 방지**: 연속 5회 틀리면 5분부터 잠금이 걸리고, 누적 30회가 되면 메인 관리자가 인증번호를 다시 발급하기 전까지 그 방의 담임 로그인이 차단됩니다. 인증번호를 다시 발급하면 기존 담임 세션도 바로 끊깁니다.
+- **세션**: 서명된 토큰(관리자 12시간, 담임 8시간)은 화면 메모리에만 보관합니다. 관리자는 비밀번호로 어느 PC에서든 다시 연결할 수 있습니다.
+- **관리자 PC 저장 데이터 암호화**: 잠금 비밀번호(8자 이상, 영문+숫자)에서 만든 키로 암호화합니다. 초기 비밀번호 `0000`으로는 아무것도 저장하지 않습니다.
+- **자동 파기**: 서버 데이터는 마지막 수정 후 14일(임시 보관을 선택하면 24시간)이 지나면 자동 삭제됩니다.
+- **완전 삭제**: 반편성 종료 시 서버의 방을 삭제한 뒤, `Clear-Site-Data` 헤더와 직접 삭제를 함께 써서 이 사이트가 브라우저에 남긴 저장소·캐시·쿠키·잠금 정보를 모두 지웁니다.
+  ※ 다운로드 폴더에 저장된 **엑셀·백업 파일은 웹 프로그램이 지울 수 없으므로** 직접 삭제해야 합니다.
+- **보안 헤더**: CSP, X-Frame-Options, Referrer-Policy(no-referrer), 검색엔진 노출 차단(noindex)을 적용했습니다.
 
 ---
 
-## 로컬 실행 방법
+## 3. 배포 방법 (GitHub → Supabase → Vercel)
 
-### 1. 의존성 설치
+### 3-1. Supabase 준비 (약 5분)
+1. <https://supabase.com> 에서 새 프로젝트를 만듭니다. 리전은 **Northeast Asia (Seoul)** 을 권장합니다.
+2. 왼쪽 메뉴 **SQL Editor**에서 [`supabase/schema.sql`](supabase/schema.sql) 내용을 전부 붙여넣고 **Run**을 누릅니다.
+3. **Project Settings → API (API Keys)** 에서 다음 두 값을 복사해 둡니다.
+   - Project URL → `SUPABASE_URL`
+   - **secret key**(`sb_secret_...`) 또는 기존 **service_role** 키 → `SUPABASE_SECRET_KEY`
+   - ⚠️ `anon`/`publishable` 키는 사용하지 않습니다.
+
+### 3-2. 암호화 키 만들기
+터미널에서 한 번 실행하고, 나온 값을 `DATA_ENCRYPTION_KEY`로 사용합니다. **이 값은 바꾸거나 잃어버리면 안 됩니다.**
+```bash
+node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
+```
+
+### 3-3. GitHub 업로드
+```bash
+cd smart-class-assignment-final
+git init
+git add .
+git commit -m "스마트 반편성 최종본"
+git branch -M main
+git remote add origin https://github.com/<아이디>/<저장소이름>.git
+git push -u origin main
+```
+`.env` 파일은 `.gitignore`에 들어 있어 업로드되지 않습니다. 저장소는 **Private**으로 만드는 것을 권장합니다.
+
+### 3-4. Vercel 배포
+1. Vercel → **Add New → Project** → 방금 올린 저장소 **Import**
+2. Framework Preset: **Vite** (자동 인식), Build Command `npm run build`, Output `dist`
+3. **Environment Variables**에 아래 값을 등록합니다.
+
+| 이름 | 필수 | 값 |
+|---|---|---|
+| `SUPABASE_URL` | ✅ | Supabase Project URL |
+| `SUPABASE_SECRET_KEY` | ✅ | Supabase secret(service_role) 키 |
+| `DATA_ENCRYPTION_KEY` | ✅ | 3-2에서 만든 값 |
+| `GEMINI_API_KEY` | 선택 | 계획서 AI 분석을 쓸 때만 |
+| `GEMINI_MODEL` | 선택 | 기본값 `gemini-3.5-flash` |
+| `NEIS_API_KEY` | 선택 | 나이스 학교 검색 결과를 늘릴 때 (없으면 최대 5건) |
+
+4. **Deploy** → 배포 주소로 접속해 잠금 비밀번호를 설정하면 바로 사용할 수 있습니다.
+5. (권장) Vercel **Settings → Deployment Protection**에서 Preview 배포 보호를 켜 두세요.
+
+> 환경 변수에 `VITE_`를 붙이면 브라우저 코드에 노출되므로 절대 붙이지 마세요.
+
+---
+
+## 4. 로컬 실행·검증
 
 ```bash
 npm install
-```
-
-### 2. 환경 변수 설정
-
-`.env.example`을 복사하여 `.env` 파일을 생성한 뒤 서버 전용 API 키를 입력합니다.
-
-```bash
-cp .env.example .env
-```
-
-```env
-GEMINI_API_KEY="여기에_본인의_API_키를_입력"
-```
-
-> **주의**: `GEMINI_API_KEY`는 반드시 서버 전용 환경 변수로만 사용하며, 절대 `VITE_` 접두사를 붙이거나 `.env` 파일을 GitHub에 커밋하지 마세요.
-
-### 3. 개발 서버 실행
-
-```bash
-npm run dev
-```
-
-브라우저에서 `http://localhost:3000`으로 접속합니다.
-
-### 4. 타입 검사 및 프로덕션 빌드
-
-```bash
-npm run lint
-npm run build
+cp .env.example .env   # Supabase 값을 비워 두면 로컬 메모리 저장소로 동작
+npm run dev            # http://localhost:3000
+npm run lint           # 타입 검사
+npm test               # 보안·권한 자동 테스트 (19개)
+npm run build          # 배포용 빌드
 ```
 
 ---
 
-## GitHub 업로드 방법
-
-다운로드한 ZIP 파일의 압축을 푼 폴더(`smart-class-assignment`)에서 아래 명령어를 순서대로 실행하세요.
-
-```bash
-git init
-git add .
-git commit -m "feat: 스마트 반편성 웹앱 초기 업로드"
-git branch -M main
-git remote add origin https://github.com/<본인_깃허브_아이디>/<저장소_이름>.git
-git push -u origin main
-```
-
----
-
-## Vercel 웹앱 배포 방법
-
-1. [Vercel](https://vercel.com)에 로그인한 뒤 **Add New → Project**를 클릭합니다.
-2. GitHub에 업로드한 저장소를 선택하고 **Import**합니다.
-3. **Environment Variables** 항목에 아래 환경 변수를 추가합니다.
-   - **Name**: `GEMINI_API_KEY`
-   - **Value**: 발급받은 Gemini API 키 *(반편성 계획서 PDF/텍스트 AI 분석 기능 사용 시 필수)*
-4. **Deploy**를 클릭하면 `vercel.json` 설정에 따라 자동으로 빌드 및 배포됩니다.
-
----
-
-## 보안 및 개인정보 보호 설계
-
-- **API 키 서버 격리**: 모든 외부 AI API 호출은 서버 프록시(`/api/analyze-plan`)를 통해서만 수행되며 클라이언트 번들에 키가 포함되지 않습니다.
-- **민감 파일 커밋 방지**: `.gitignore`에 `.env`, `.env.*`, `*.key`, `*.pem` 등이 기본 제외되어 있습니다.
-- **HTTP 보안 헤더**: `vercel.json` 및 `server.ts`에 `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Permissions-Policy`, API `Cache-Control: no-store`가 적용되어 있습니다.
-- **요청 속도 제한 및 파일 검증**: PDF 업로드 시 크기 제한(10MB)과 매직 헤더(`%PDF-`) 검증, IP 기준 요청 속도 제한이 적용되어 있습니다.
-
----
-
-## 프로젝트 구조
+## 5. 프로젝트 구조
 
 ```text
-smart-class-assignment/
-├── .github/workflows/ci.yml   # GitHub Actions 자동 타입검사·빌드 CI
-├── api/
-│   ├── analyze-plan.ts        # Vercel Serverless 반편성 계획 분석 API
-│   ├── health.ts              # Vercel Serverless 헬스체크 API
-│   └── workspace.ts           # Vercel Serverless 담임교사 공동작업 방 API
-├── public/
-│   └── favicon.svg            # 웹앱 파비콘
-├── server/
-│   ├── githubPackager.ts      # GitHub 배포용 ZIP 패키저
-│   ├── planAnalyzer.ts        # 서버 전용 계획서 분석 로직
-│   └── workspaceStore.ts      # 담임교사 공동작업 방·인증 저장소
-├── src/
-│   ├── components/            # 4단계 화면 및 모달 컴포넌트
-│   ├── data/                  # 초기 샘플 데이터
-│   ├── types/                 # TypeScript 도메인 타입
-│   ├── utils/                 # 반편성 알고리즘 엔진 및 엑셀 출력
-│   ├── App.tsx                # 메인 애플리케이션 상태 및 흐름
-│   └── main.tsx               # React 진입점
-├── server.ts                  # 로컬·프로덕션 Express 서버
-├── vercel.json                # Vercel 배포·보안헤더·라우팅 설정
-├── vite.config.ts             # Vite 빌드 설정
-├── .env.example               # 환경 변수 템플릿
-├── .gitignore                 # Git 제외 규칙
-└── package.json               # 패키지 및 스크립트 설정
+api/                 Vercel 서버 함수 (workspace·wipe·schools·analyze-plan·health)
+server/
+  securityCore.ts    암호화·서명 토큰·비밀번호 해시
+  roomRepository.ts  Supabase 저장소 (로컬 개발 시 메모리)
+  workspaceStore.ts  공동작업 방 권한·병합·잠금 로직
+  httpHandlers.ts    API 공통 처리기, 사이트 데이터 삭제 헤더
+supabase/schema.sql  테이블·RLS·잠금 함수
+src/
+  components/        화면 (설정·로그인·평가·학년 편성·종료 모달 등)
+  utils/             편성 엔진, 엑셀 출력, 잠금·암호화 보관함, 백업 암호화
+tests/               서버 보안·권한 테스트
+server.ts            로컬 개발/자체 호스팅용 Express 서버
+vercel.json          보안 헤더·라우팅
 ```
 
-## License
+---
 
-MIT License
+© 2026 TigerT. All rights reserved. · MIT License

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Clock } from 'lucide-react';
 import { Header } from './components/Header';
 import { SetupView } from './components/SetupView';
 import { LoginView } from './components/LoginView';
@@ -8,14 +9,16 @@ import {
   MoveSyncStrategy,
   UndoHistoryItem,
 } from './components/GradeBoardView';
-import { GitHubExportModal } from './components/GitHubExportModal';
 import { LockScreen } from './components/LockScreen';
+import { FinalizeAssignmentModal } from './components/FinalizeAssignmentModal';
+import { RestoreBackupModal } from './components/RestoreBackupModal';
 import { createInitialSeedData } from './data/seedData';
 import {
   AssignmentPlanRules,
   AutoLockMinutes,
   Gender,
   HomeroomClass,
+  NeisSchoolInfo,
   RelationType,
   SchoolConfig,
   ScoreAdjustmentMeta,
@@ -36,13 +39,23 @@ import {
   validateAssignments,
 } from './utils/assignmentEngine';
 import { exportAssignmentToExcel } from './utils/excelExport';
-
-const STORAGE_KEY = 'smart_class_assignment_v2';
+import { WorkspaceBackupData } from './utils/cryptoBackup';
+import {
+  emptyVault,
+  loadVault,
+  saveVault,
+  storageKeyForSchool,
+  takeLegacyPlaintextStates,
+  wipeAllBrowserData,
+  type VaultData,
+} from './utils/localVault';
+import { RoomAdminAuthModal, type RoomAdminAuthMode } from './components/RoomAdminAuthModal';
 
 interface PersistedState {
   config: SchoolConfig;
   homerooms: HomeroomClass[];
   students: Student[];
+  expiresAt?: number | null;
 }
 
 interface UndoStudentSnapshot {
@@ -167,6 +180,15 @@ function normalizeLoadedState(parsed: PersistedState): PersistedState {
 
   const normalizedConfig: SchoolConfig = {
     ...parsed.config,
+    schoolCode: parsed.config.schoolCode ?? '',
+    eduOfficeCode: parsed.config.eduOfficeCode ?? '',
+    eduOfficeName: parsed.config.eduOfficeName ?? '',
+    schoolRoadAddress: parsed.config.schoolRoadAddress ?? '',
+    schoolVerified: Boolean(
+      parsed.config.schoolVerified &&
+        parsed.config.schoolCode &&
+        /^[A-Za-z0-9]{5,15}$/.test(parsed.config.schoolCode)
+    ),
     currentClassCount:
       parsed.config.currentClassCount ??
       parsed.homerooms.length ??
@@ -188,28 +210,35 @@ function normalizeLoadedState(parsed: PersistedState): PersistedState {
     config: normalizedConfig,
     homerooms: parsed.homerooms,
     students,
+    expiresAt: typeof parsed.expiresAt === 'number' ? parsed.expiresAt : null,
   };
 }
 
-function loadInitialState(): PersistedState {
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as PersistedState;
-      if (
-        parsed &&
-        parsed.config &&
-        Array.isArray(parsed.homerooms) &&
-        parsed.homerooms.length >= 2 &&
-        Array.isArray(parsed.students)
-      ) {
-        return normalizeLoadedState(parsed);
-      }
+function readVaultSchoolState(
+  vault: VaultData | null,
+  storageKey: string
+): (PersistedState & { roomId?: string | null }) | null {
+  const parsed = vault?.schools[storageKey];
+  if (!parsed) return null;
+  if (typeof parsed.expiresAt === 'number' && Date.now() >= parsed.expiresAt) return null;
+  if (
+    parsed.config &&
+    Array.isArray(parsed.homerooms) &&
+    parsed.homerooms.length >= 2 &&
+    Array.isArray(parsed.students)
+  ) {
+    try {
+      return { ...normalizeLoadedState(parsed), roomId: parsed.roomId ?? null };
+    } catch {
+      return null;
     }
-  } catch {
-    // Fallback to fresh seed data
   }
-  return createInitialSeedData();
+  return null;
+}
+
+// 잠금 해제 전에는 어떤 저장 데이터도 읽지 않음 (샘플 데이터로 시작 → 잠금 해제 후 암호화 보관함에서 복원)
+function loadInitialState(): PersistedState {
+  return { ...createInitialSeedData(), expiresAt: null };
 }
 
 function appendNote(existing: string, addition: string): string {
@@ -250,7 +279,7 @@ function parseInitialUrlParams(): {
   try {
     const params = new URLSearchParams(window.location.search);
     const rawRoom = params.get('room')?.trim() || '';
-    const validRoom = /^[A-Za-z0-9_-]{8,32}$/.test(rawRoom) ? rawRoom : null;
+    const validRoom = /^[A-Za-z0-9_-]{8,48}$/.test(rawRoom) ? rawRoom : null;
     const isTeacher = params.get('role') === 'teacher' || Boolean(validRoom);
     return { urlRoomId: validRoom, isTeacherInviteLink: isTeacher };
   } catch {
@@ -296,6 +325,7 @@ export default function App() {
   // Collaborative workspace room state (Bearer token strictly kept in React memory)
   const [roomId, setRoomId] = useState<string | null>(urlBoot.urlRoomId);
   const [roomToken, setRoomToken] = useState<string | null>(null);
+  const [authLockAlert, setAuthLockAlert] = useState(false);
   const [isCreatingRoom, setIsCreatingRoom] = useState(false);
   const [isSyncingRoom, setIsSyncingRoom] = useState(false);
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
@@ -315,7 +345,13 @@ export default function App() {
   redoHistoryRef.current = redoHistory;
 
   const [toastMessage, setToastMessage] = useState<string | null>(null);
-  const [showGitHubModal, setShowGitHubModal] = useState(false);
+  const [maskStudentNames, setMaskStudentNames] = useState(false);
+  const [showFinalizeModal, setShowFinalizeModal] = useState(false);
+  const [showRestoreBackupModal, setShowRestoreBackupModal] = useState(false);
+  const [temporaryRetentionUntil, setTemporaryRetentionUntil] = useState<number | null>(
+    initial.expiresAt ?? null
+  );
+  const skipNextLocalSaveRef = useRef<boolean>(false);
 
   const notify = useCallback((message: string) => {
     setToastMessage(message);
@@ -327,16 +363,66 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [toastMessage]);
 
-  // Persist to localStorage automatically (Main Admin local mode)
+  // ---------------------------------------------------------------------------
+  // 메인 관리자 브라우저 저장: 잠금 비밀번호로 암호화한 보관함(localVault)에만 저장
+  // ---------------------------------------------------------------------------
+  const vaultKeyRef = useRef<CryptoKey | null>(null);
+  const vaultDataRef = useRef<VaultData | null>(null);
+  const [vaultReady, setVaultReady] = useState(false);
+  const vaultSaveTimerRef = useRef<number | null>(null);
+
   useEffect(() => {
-    if (baseRole === 'teacher') return;
-    try {
-      const payload: PersistedState = { config, homerooms, students };
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
-    } catch {
-      // Ignore storage quota errors
+    if (baseRole === 'teacher' || !vaultReady) return;
+    if (skipNextLocalSaveRef.current) {
+      skipNextLocalSaveRef.current = false;
+      return;
     }
-  }, [baseRole, config, homerooms, students]);
+    const key = vaultKeyRef.current;
+    if (!key) return;
+    const storageKey = storageKeyForSchool(config.schoolVerified ? config.schoolCode : '');
+    const vault = vaultDataRef.current ?? emptyVault();
+    vault.schools[storageKey] = {
+      config,
+      homerooms,
+      students,
+      expiresAt: temporaryRetentionUntil,
+      roomId,
+    };
+    vault.activeStorageKey = storageKey;
+    vaultDataRef.current = vault;
+    if (vaultSaveTimerRef.current) window.clearTimeout(vaultSaveTimerRef.current);
+    vaultSaveTimerRef.current = window.setTimeout(() => {
+      saveVault(key, vault).catch(() => {
+        // 저장 공간 부족 등 – 다음 변경 때 다시 시도
+      });
+    }, 400);
+  }, [baseRole, config, homerooms, roomId, students, temporaryRetentionUntil, vaultReady]);
+
+  // Enforce 24-hour temporary retention auto-expiration while tab is open
+  useEffect(() => {
+    if (!temporaryRetentionUntil) return;
+    const checkExpiry = () => {
+      if (Date.now() < temporaryRetentionUntil) return;
+      vaultDataRef.current = null;
+      vaultKeyRef.current = null;
+      setVaultReady(false);
+      void wipeAllBrowserData();
+      const fresh = createInitialSeedData();
+      skipNextLocalSaveRef.current = true;
+      setConfig(fresh.config);
+      setHomerooms(fresh.homerooms);
+      studentsRef.current = [];
+      setStudents([]);
+      setRoomId(null);
+      setRoomToken(null);
+      setLastSyncedAt(null);
+      setTemporaryRetentionUntil(null);
+      setActiveView('login');
+      notify('24시간 임시 보관 기한이 만료되어 모든 학생 데이터가 자동 파기되었습니다.');
+    };
+    const timer = window.setInterval(checkExpiry, 30000);
+    return () => window.clearInterval(timer);
+  }, [notify, temporaryRetentionUntil]);
 
   // Fetch room metadata when joining via invite link (?room=...)
   useEffect(() => {
@@ -433,6 +519,19 @@ export default function App() {
     )}&role=teacher`;
   }, [roomId]);
 
+  // 세션 만료(12시간/8시간) 또는 인증번호 재발급 시 처리
+  const handleSessionExpired = useCallback(() => {
+    setRoomToken(null);
+    if (baseRole === 'teacher') {
+      setAuthenticatedHomeroomId(null);
+      setStudents([]);
+      setActiveView('login');
+      notify('로그인 세션이 만료되었거나 인증번호가 재발급되었습니다. 6자리 인증번호로 다시 로그인해 주세요.');
+    } else {
+      notify('관리자 세션이 만료되었습니다. [1. 학교·담임 설정]에서 관리자 비밀번호로 방을 다시 연결해 주세요.');
+    }
+  }, [baseRole, notify]);
+
   // Pull latest workspace updates from shared room
   const pullRoomUpdates = useCallback(
     async (silent = true) => {
@@ -449,12 +548,23 @@ export default function App() {
             },
           }
         );
+        if (res.status === 401 || res.status === 403) {
+          handleSessionExpired();
+          return;
+        }
+        if (res.status === 404) {
+          setRoomToken(null);
+          notify('공동작업 방이 삭제되었거나 만료되었습니다.');
+          return;
+        }
         if (!res.ok) return;
         const data = (await res.json()) as {
           version: number;
           updatedAt: string;
           workspace: PersistedState;
+          authLock?: { hardLocked: boolean };
         };
+        if (data.authLock) setAuthLockAlert(Boolean(data.authLock.hardLocked));
         if (data.version > roomVersionRef.current && data.workspace) {
           skipNextPushRef.current = true;
           roomVersionRef.current = data.version;
@@ -484,7 +594,7 @@ export default function App() {
         if (!silent) setIsSyncingRoom(false);
       }
     },
-    [notify, roomId, roomToken]
+    [handleSessionExpired, notify, roomId, roomToken]
   );
 
   // Periodic polling while connected to a shared room
@@ -509,7 +619,7 @@ export default function App() {
       try {
         const body =
           baseRole === 'admin'
-            ? { config, homerooms, students }
+            ? { baseVersion: roomVersionRef.current, config, homerooms, students }
             : authenticatedHomeroomId
             ? {
                 homeroomId: authenticatedHomeroomId,
@@ -537,10 +647,33 @@ export default function App() {
             body: JSON.stringify(body),
           }
         );
+        if (res.status === 401 || res.status === 403) {
+          handleSessionExpired();
+          return;
+        }
         if (res.ok) {
-          const data = (await res.json()) as { version: number; updatedAt: string };
+          const data = (await res.json()) as {
+            version: number;
+            updatedAt: string;
+            mergedFromOthers?: boolean;
+            workspace?: PersistedState;
+          };
           roomVersionRef.current = data.version;
           setLastSyncedAt(formatClockTime(data.updatedAt));
+          if (data.mergedFromOthers && data.workspace && baseRole === 'admin') {
+            // 그 사이 담임이 저장한 반은 담임 입력이 우선 → 최신 상태로 화면 갱신
+            skipNextPushRef.current = true;
+            setHomerooms(data.workspace.homerooms);
+            setStudents(
+              syncAssignmentsPreservingManual(
+                data.workspace.students,
+                data.workspace.config.classCount,
+                data.workspace.config.weights,
+                data.workspace.config.planRules
+              )
+            );
+            notify('다른 담임교사가 방금 저장한 반은 담임 입력 내용을 우선 반영했습니다.');
+          }
         }
       } catch {
         // Ignore transient sync error; next edit or poll will recover
@@ -550,37 +683,302 @@ export default function App() {
     }, 650);
 
     return () => window.clearTimeout(timeout);
-  }, [authenticatedHomeroomId, baseRole, config, homerooms, isLocked, roomId, roomToken, students]);
+  }, [authenticatedHomeroomId, baseRole, config, handleSessionExpired, homerooms, isLocked, notify, roomId, roomToken, students]);
 
-  const handleCreateInviteLink = useCallback(async () => {
-    setIsCreatingRoom(true);
-    try {
-      const res = await fetch('/api/workspace', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ config, homerooms, students }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.roomId || !data.adminToken) {
-        notify(
-          typeof data?.error === 'string'
-            ? data.error
-            : '접속 링크 생성에 실패했습니다. 잠시 후 다시 시도해 주세요.'
-        );
-        return;
-      }
-      skipNextPushRef.current = true;
-      roomVersionRef.current = data.version ?? 1;
-      setRoomId(data.roomId);
-      setRoomToken(data.adminToken);
-      setLastSyncedAt(formatClockTime(data.updatedAt || new Date().toISOString()));
-      notify('담임교사 공동작업 접속 링크가 생성되었습니다. 링크를 복사해 각 반 담임교사에게 전달하세요.');
-    } catch {
-      notify('서버와 통신하지 못해 접속 링크를 생성하지 못했습니다.');
-    } finally {
-      setIsCreatingRoom(false);
+  // 공동작업 방 만들기 / 다시 연결 (관리자 비밀번호)
+  const [roomAuthModal, setRoomAuthModal] = useState<RoomAdminAuthMode | null>(null);
+  const [roomAuthError, setRoomAuthError] = useState<string | null>(null);
+
+  const handleCreateInviteLink = useCallback(() => {
+    if (!config.schoolVerified || !config.schoolCode) {
+      notify(
+        '먼저 [1. 학교·담임 설정] 또는 로그인 화면에서 교육부(NEIS) 초등학교 검색·인증을 완료해 주세요.'
+      );
+      return;
     }
-  }, [config, homerooms, notify, students]);
+    if (roomId && !roomToken) {
+      notify('기존 공동작업 방이 있습니다. 먼저 관리자 비밀번호로 다시 연결해 주세요.');
+      setRoomAuthError(null);
+      setRoomAuthModal('reconnect');
+      return;
+    }
+    setRoomAuthError(null);
+    setRoomAuthModal('create');
+  }, [config.schoolCode, config.schoolVerified, notify, roomId, roomToken]);
+
+  const handleOpenReconnectRoom = useCallback(() => {
+    setRoomAuthError(null);
+    setRoomAuthModal('reconnect');
+  }, []);
+
+  const submitCreateRoom = useCallback(
+    async (adminPassword: string) => {
+      setIsCreatingRoom(true);
+      setRoomAuthError(null);
+      try {
+        const res = await fetch('/api/workspace', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            workspace: { config, homerooms, students },
+            adminPassword,
+            replaceRoomId: roomId && roomToken ? roomId : undefined,
+            replaceToken: roomId && roomToken ? roomToken : undefined,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.roomId || !data.adminToken) {
+          setRoomAuthError(
+            typeof data?.error === 'string'
+              ? data.error
+              : '접속 링크 생성에 실패했습니다. 잠시 후 다시 시도해 주세요.'
+          );
+          return;
+        }
+        skipNextPushRef.current = true;
+        roomVersionRef.current = data.version ?? 1;
+        setRoomId(data.roomId);
+        setRoomToken(data.adminToken);
+        setLastSyncedAt(formatClockTime(data.updatedAt || new Date().toISOString()));
+        setRoomAuthModal(null);
+        notify(`[${config.schoolName}] 담임교사 공동작업 접속 링크가 생성되었습니다.`);
+      } catch {
+        setRoomAuthError('서버와 통신하지 못해 접속 링크를 생성하지 못했습니다.');
+      } finally {
+        setIsCreatingRoom(false);
+      }
+    },
+    [config, homerooms, notify, roomId, roomToken, students]
+  );
+
+  const submitReconnectRoom = useCallback(
+    async (targetRoomId: string, password: string) => {
+      setIsCreatingRoom(true);
+      setRoomAuthError(null);
+      try {
+        const res = await fetch(
+          `/api/workspace?roomId=${encodeURIComponent(targetRoomId)}&action=admin-login`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ password }),
+          }
+        );
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.adminToken || !data.workspace) {
+          setRoomAuthError(
+            typeof data?.error === 'string' ? data.error : '공동작업 방에 다시 연결하지 못했습니다.'
+          );
+          return;
+        }
+        const normalized = normalizeLoadedState(data.workspace as PersistedState);
+        skipNextPushRef.current = true;
+        roomVersionRef.current = data.version ?? 1;
+        setConfig(normalized.config);
+        setHomerooms(normalized.homerooms);
+        studentsRef.current = normalized.students;
+        setStudents(normalized.students);
+        setActiveHomeroomId(normalized.homerooms[0]?.id || 'class-1');
+        setRoomId(targetRoomId);
+        setRoomToken(data.adminToken);
+        setLastSyncedAt(formatClockTime(data.updatedAt));
+        setAuthLockAlert(Boolean(data.authLock?.hardLocked));
+        setRoomAuthModal(null);
+        notify('메인 관리자로 공동작업 방에 다시 연결되었습니다.');
+      } catch {
+        setRoomAuthError('서버와 통신하지 못했습니다. 잠시 후 다시 시도해 주세요.');
+      } finally {
+        setIsCreatingRoom(false);
+      }
+    },
+    [notify]
+  );
+
+  // NEIS Elementary School selection & strict per-school data isolation
+  const handleSelectSchool = useCallback(
+    (school: NeisSchoolInfo) => {
+      const schoolChanged = config.schoolCode !== school.schoolCode;
+
+      if (baseRole === 'admin' && schoolChanged) {
+        const isolated = readVaultSchoolState(
+          vaultDataRef.current,
+          storageKeyForSchool(school.schoolCode)
+        );
+        setRoomId(isolated?.roomId ?? null);
+        setRoomToken(null);
+        setLastSyncedAt(null);
+        assignmentHistoryRef.current = [];
+        redoHistoryRef.current = [];
+        setAssignmentHistory([]);
+        setRedoHistory([]);
+
+        if (isolated) {
+          const updatedConfig: SchoolConfig = {
+            ...isolated.config,
+            schoolName: school.schoolName,
+            schoolCode: school.schoolCode,
+            eduOfficeCode: school.eduOfficeCode,
+            eduOfficeName: school.eduOfficeName,
+            schoolRoadAddress: school.roadAddress,
+            schoolVerified: true,
+          };
+          setConfig(updatedConfig);
+          setHomerooms(isolated.homerooms);
+          studentsRef.current = isolated.students;
+          setStudents(isolated.students);
+          setActiveHomeroomId(isolated.homerooms[0]?.id || 'class-1');
+          setTemporaryRetentionUntil(isolated.expiresAt ?? null);
+          notify(
+            `[${school.eduOfficeName}] ${school.schoolName} (${school.schoolCode}) 인증 완료 · 저장된 학교 데이터를 불러왔습니다.`
+          );
+          return;
+        }
+
+        // Brand-new school workspace: dynamically regenerate CSPRNG 6-digit auth codes
+        setHomerooms((prev) => {
+          const used = new Set<string>();
+          return prev.map((h) => {
+            const nextCode = generateAuthCode(used);
+            used.add(nextCode);
+            return { ...h, authCode: nextCode };
+          });
+        });
+        setTemporaryRetentionUntil(null);
+      }
+
+      setConfig((prev) => ({
+        ...prev,
+        schoolName: school.schoolName,
+        schoolCode: school.schoolCode,
+        eduOfficeCode: school.eduOfficeCode,
+        eduOfficeName: school.eduOfficeName,
+        schoolRoadAddress: school.roadAddress,
+        schoolVerified: true,
+      }));
+      notify(
+        `[${school.eduOfficeName}] ${school.schoolName} (행정표준코드 ${school.schoolCode}) 학교 인증이 완료되었습니다.`
+      );
+    },
+    [baseRole, config.schoolCode, notify]
+  );
+
+  // 최종 삭제: 서버 공동작업 방 → 브라우저 로컬 데이터 전체(Clear-Site-Data) → 화면 메모리 순으로 삭제
+  const purgedRef = useRef(false);
+  const handlePurgeAllData = useCallback(async () => {
+    if (roomId && roomToken && baseRole === 'admin') {
+      const res = await fetch(`/api/workspace?roomId=${encodeURIComponent(roomId)}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${roomToken}` },
+      }).catch(() => null);
+      if (!res || (!res.ok && res.status !== 404)) {
+        throw new Error(
+          '서버의 공동작업 데이터를 삭제하지 못했습니다. 네트워크를 확인한 뒤 다시 시도해 주세요. (브라우저 데이터는 아직 지우지 않았습니다)'
+        );
+      }
+    } else if (roomId && baseRole === 'admin') {
+      throw new Error(
+        '서버에 공동작업 방이 남아 있습니다. [1. 학교·담임 설정]에서 관리자 비밀번호로 방을 다시 연결한 뒤 삭제해 주세요. (그대로 두어도 마지막 수정 14일 후 자동 삭제됩니다)'
+      );
+    }
+
+    vaultDataRef.current = null;
+    vaultKeyRef.current = null;
+    setVaultReady(false);
+    await wipeAllBrowserData();
+    purgedRef.current = true;
+
+    const fresh = createInitialSeedData();
+    skipNextLocalSaveRef.current = true;
+    setConfig({
+      ...fresh.config,
+      schoolVerified: false,
+      schoolCode: '',
+      eduOfficeCode: '',
+      eduOfficeName: '',
+      schoolRoadAddress: '',
+    });
+    setHomerooms(fresh.homerooms.map((h) => ({ ...h, status: 'pending' as const, submittedAt: undefined })));
+    studentsRef.current = [];
+    setStudents([]);
+    setAuthenticatedHomeroomId(null);
+    setRoomId(null);
+    setRoomToken(null);
+    setLastSyncedAt(null);
+    setTemporaryRetentionUntil(null);
+    assignmentHistoryRef.current = [];
+    redoHistoryRef.current = [];
+    setAssignmentHistory([]);
+    setRedoHistory([]);
+    notify('서버와 이 브라우저에 남아 있던 반편성 데이터를 모두 삭제했습니다.');
+  }, [baseRole, notify, roomId, roomToken]);
+
+  const handleCloseFinalizeModal = useCallback(() => {
+    setShowFinalizeModal(false);
+    if (purgedRef.current) {
+      // 완전히 새 상태로 다시 시작 (메모리에 남은 내용까지 제거)
+      window.location.replace(window.location.pathname);
+    }
+  }, []);
+
+  // Finalize Step 3B: Temporary retention with 24-hour auto-destruction schedule
+  const handleKeepTemporary24h = useCallback(async () => {
+    const expiresAt = Date.now() + 24 * 60 * 60 * 1000;
+    setTemporaryRetentionUntil(expiresAt);
+
+    if (roomId && roomToken && baseRole === 'admin') {
+      try {
+        await fetch(
+          `/api/workspace?roomId=${encodeURIComponent(roomId)}&action=retain24h`,
+          {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${roomToken}`,
+            },
+          }
+        );
+      } catch {
+        // Local 24-hour expiry still enforced
+      }
+    }
+
+    notify('임시 보관으로 설정되었습니다. 24시간 후 저장 데이터가 자동 파기됩니다.');
+  }, [baseRole, notify, roomId, roomToken]);
+
+  // Decrypt & Restore Main Admin .smartclass backup file
+  const handleRestoreEncryptedBackup = useCallback(
+    (data: WorkspaceBackupData, exportedAt: string) => {
+      const normalized = normalizeLoadedState({
+        config: data.config,
+        homerooms: data.homerooms,
+        students: data.students,
+        expiresAt: null,
+      });
+
+      setConfig(normalized.config);
+      setHomerooms(normalized.homerooms);
+      studentsRef.current = normalized.students;
+      setStudents(normalized.students);
+      setActiveHomeroomId(normalized.homerooms[0]?.id || 'class-1');
+      setRoomId(null);
+      setRoomToken(null);
+      setLastSyncedAt(null);
+      setTemporaryRetentionUntil(null);
+      assignmentHistoryRef.current = [];
+      redoHistoryRef.current = [];
+      setAssignmentHistory([]);
+      setRedoHistory([]);
+      setShowRestoreBackupModal(false);
+      setActiveView(normalized.students.length > 0 ? 'grade' : 'setup');
+
+      const dateTag = exportedAt ? exportedAt.slice(0, 10) : '';
+      notify(
+        `${normalized.config.schoolName} ${normalized.config.gradeLabel} 암호화 백업${
+          dateTag ? ` (${dateTag})` : ''
+        }이 안전하게 복원되었습니다.`
+      );
+    },
+    [notify]
+  );
 
   const conflicts = useMemo(
     () => validateAssignments(students, config.planRules),
@@ -858,14 +1256,19 @@ export default function App() {
     const fresh = createInitialSeedData();
     setConfig(fresh.config);
     setHomerooms(fresh.homerooms);
+    studentsRef.current = fresh.students;
     setStudents(fresh.students);
     setActiveHomeroomId(fresh.homerooms[0].id);
+    setRoomId(null);
+    setRoomToken(null);
+    setLastSyncedAt(null);
+    setTemporaryRetentionUntil(null);
     assignmentHistoryRef.current = [];
     redoHistoryRef.current = [];
     setAssignmentHistory([]);
     setRedoHistory([]);
-    window.localStorage.removeItem(STORAGE_KEY);
-    notify('초기 샘플 데이터(새말초등학교 3학년 6개 반, 129명)로 복원되었습니다.');
+    if (vaultDataRef.current) vaultDataRef.current = emptyVault();
+    notify('초기 샘플 데이터와 새 동적 6자리 인증번호로 복원되었습니다.');
   }, [notify]);
 
   const handleClearAllStudents = useCallback(() => {
@@ -920,6 +1323,10 @@ export default function App() {
   // --- Navigation / Auth Handlers ---
   const handleSelectView = useCallback(
     (view: ViewKey) => {
+      if (baseRole === 'teacher' && (view === 'grade' || view === 'setup')) {
+        notify('학년 전체 편성·설정은 메인 관리자(학년부장) 화면에서만 진행할 수 있습니다.');
+        return;
+      }
       if (!isMainAdminUser && !authenticatedHomeroomId && (view === 'eval' || view === 'grade')) {
         notify('먼저 6자리 인증번호로 담임교사 인증을 완료해 주세요.');
         setActiveView('login');
@@ -927,7 +1334,7 @@ export default function App() {
       }
       setActiveView(view);
     },
-    [authenticatedHomeroomId, isMainAdminUser, notify]
+    [authenticatedHomeroomId, baseRole, isMainAdminUser, notify]
   );
 
   const handleGoToLogin = useCallback((prefillClassId?: string) => {
@@ -1032,16 +1439,78 @@ export default function App() {
   }, [baseRole]);
 
   const handleUnlocked = useCallback(
-    (passwordUpdated?: boolean) => {
+    async (
+      passwordUpdated: boolean,
+      vaultKey: CryptoKey,
+      previousVaultKey?: CryptoKey | null
+    ) => {
       lastActivityRef.current = Date.now();
+
+      // 이미 보관함을 연 상태(자동 잠금 후 재해제)라면 키만 교체
+      if (vaultReady && vaultDataRef.current) {
+        vaultKeyRef.current = vaultKey;
+        if (passwordUpdated) {
+          await saveVault(vaultKey, vaultDataRef.current).catch(() => undefined);
+        }
+        setIsLocked(false);
+        notify(passwordUpdated ? '개인 비밀번호가 변경되었습니다.' : '메인 관리자 잠금이 해제되었습니다.');
+        return;
+      }
+
+      let vault: VaultData = emptyVault();
+      try {
+        const readKey = previousVaultKey ?? (passwordUpdated ? null : vaultKey);
+        if (readKey) vault = await loadVault(readKey);
+      } catch {
+        notify('이 PC에 저장된 이전 자료를 열 수 없어 새로 시작합니다.');
+        vault = emptyVault();
+      }
+
+      // 이전 버전이 남긴 평문 데이터는 암호화 보관함으로 옮기고 즉시 삭제
+      const legacy = takeLegacyPlaintextStates();
+      Object.entries(legacy.schools).forEach(([k, v]) => {
+        if (!vault.schools[k]) vault.schools[k] = v;
+      });
+      if (!vault.activeStorageKey && legacy.activeSchoolCode) {
+        vault.activeStorageKey = storageKeyForSchool(legacy.activeSchoolCode);
+      }
+
+      // 만료된 임시 보관 데이터 제거
+      Object.entries(vault.schools).forEach(([k, v]) => {
+        if (typeof v.expiresAt === 'number' && Date.now() >= v.expiresAt) delete vault.schools[k];
+      });
+
+      vaultKeyRef.current = vaultKey;
+      vaultDataRef.current = vault;
+      await saveVault(vaultKey, vault).catch(() => undefined);
+
+      const restored = vault.activeStorageKey
+        ? readVaultSchoolState(vault, vault.activeStorageKey)
+        : null;
+      if (restored) {
+        skipNextLocalSaveRef.current = true;
+        setConfig(restored.config);
+        setHomerooms(restored.homerooms);
+        studentsRef.current = restored.students;
+        setStudents(restored.students);
+        setActiveHomeroomId(restored.homerooms[0]?.id || 'class-1');
+        setTemporaryRetentionUntil(restored.expiresAt ?? null);
+        setRoomId(restored.roomId ?? null);
+        setRoomToken(null);
+      }
+      setVaultReady(true);
       setIsLocked(false);
-      if (passwordUpdated) {
-        notify('개인 비밀번호가 안전하게 설정되었으며 잠금이 해제되었습니다.');
+      if (restored?.roomId) {
+        notify('저장된 자료를 불러왔습니다. 공동작업 방은 관리자 비밀번호로 다시 연결해 주세요.');
       } else {
-        notify('메인 관리자 잠금이 해제되었습니다.');
+        notify(
+          passwordUpdated
+            ? '개인 비밀번호가 설정되었습니다. 이 PC에 저장되는 자료는 암호화됩니다.'
+            : '메인 관리자 잠금이 해제되었습니다.'
+        );
       }
     },
-    [notify]
+    [notify, vaultReady]
   );
 
   const handleQuickEnterClass = useCallback((homeroomId: string) => {
@@ -1429,6 +1898,15 @@ export default function App() {
       );
 
       const hr = homerooms.find((h) => h.id === homeroomId);
+
+      // 공동작업 방의 담임교사: 자기 반 제출만 하고, 학년 전체 편성은 메인 관리자 화면에서 진행
+      if (baseRole === 'teacher') {
+        notify(
+          `${hr ? `${hr.classNumber}반 ` : ''}평가가 최종 반영(제출)되었습니다. 학년 전체 편성은 메인 관리자 화면에 자동 반영됩니다.`
+        );
+        return;
+      }
+
       const prevStudents = studentsRef.current;
       pushUndoStep(
         prevStudents,
@@ -1450,6 +1928,7 @@ export default function App() {
       );
     },
     [
+      baseRole,
       config.classCount,
       config.weights,
       config.planRules,
@@ -1945,12 +2424,49 @@ export default function App() {
             : null
         }
         autoLockMinutes={config.autoLockMinutes ?? 10}
+        maskStudentNames={maskStudentNames}
+        onToggleMaskStudentNames={() => {
+          setMaskStudentNames((prev) => {
+            const next = !prev;
+            notify(
+              next
+                ? '실명 가리기 모드가 활성화되었습니다. 모든 학생 이름이 김*수 형식으로 마스킹됩니다.'
+                : '실명 가리기 모드가 해제되었습니다.'
+            );
+            return next;
+          });
+        }}
         onSelectView={handleSelectView}
         onExportExcel={handleExportExcel}
-        onOpenGitHubExport={() => setShowGitHubModal(true)}
+        onOpenFinalizeModal={() => setShowFinalizeModal(true)}
         onLockNow={handleLockScreenNow}
         onExitTeacherPreview={handleExitTeacherPreview}
       />
+
+      {temporaryRetentionUntil && isMainAdminUser && (
+        <div className="bg-amber-50 border-b border-amber-200 px-4 sm:px-6 lg:px-8 py-2">
+          <div className="max-w-[1920px] mx-auto flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900">
+            <span className="inline-flex items-center gap-1.5 font-medium">
+              <Clock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+              임시 보관 모드 적용 중 ·{' '}
+              {new Date(temporaryRetentionUntil).toLocaleString('ko-KR', {
+                month: 'long',
+                day: 'numeric',
+                hour: '2-digit',
+                minute: '2-digit',
+              })}{' '}
+              이후 24시간 자동 파기 예정입니다.
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowFinalizeModal(true)}
+              className="text-[11px] font-semibold text-rose-700 hover:text-rose-800 underline underline-offset-2"
+            >
+              지금 즉시 완전 삭제 / 다시 백업
+            </button>
+          </div>
+        </div>
+      )}
 
       {activeView === 'setup' && (
         <SetupView
@@ -1961,10 +2477,14 @@ export default function App() {
           authenticatedHomeroomId={authenticatedHomeroomId}
           roomId={roomId}
           roomInviteUrl={roomInviteUrl}
+          isRoomConnected={Boolean(roomId && roomToken)}
+          onReconnectRoom={handleOpenReconnectRoom}
           isCreatingRoom={isCreatingRoom}
           isSyncingRoom={isSyncingRoom}
           lastSyncedAt={lastSyncedAt}
           onUpdateConfig={handleUpdateConfig}
+          onSelectSchool={handleSelectSchool}
+          onOpenRestoreBackup={() => setShowRestoreBackupModal(true)}
           onUpdatePlanRules={handleUpdatePlanRules}
           onApplyAnalyzedPlan={handleApplyAnalyzedPlan}
           onChangeCurrentClassCount={handleChangeCurrentClassCount}
@@ -1993,6 +2513,8 @@ export default function App() {
           prefillClassId={prefillLoginClassId}
           isMainAdminUser={isMainAdminUser}
           isConnectedRoom={Boolean(roomId)}
+          onSelectSchool={handleSelectSchool}
+          onOpenRestoreBackup={() => setShowRestoreBackupModal(true)}
           onAuthenticateWithCode={handleAuthenticateWithCode}
         />
       )}
@@ -2004,6 +2526,7 @@ export default function App() {
           activeHomeroomId={activeHomeroomId}
           students={students}
           isMainAdminUser={isMainAdminUser}
+          maskStudentNames={maskStudentNames}
           onSwitchHomeroom={setActiveHomeroomId}
           onUpdateStudent={handleUpdateStudent}
           onAddStudent={handleAddStudent}
@@ -2028,6 +2551,7 @@ export default function App() {
           students={students}
           classStats={classStats}
           conflicts={conflicts}
+          maskStudentNames={maskStudentNames}
           canUndo={assignmentHistory.length > 0}
           undoSteps={undoHistoryItems}
           redoCount={redoHistory.length}
@@ -2043,10 +2567,34 @@ export default function App() {
         />
       )}
 
-      <GitHubExportModal
-        isOpen={showGitHubModal}
-        onClose={() => setShowGitHubModal(false)}
-        onNotify={notify}
+      <FinalizeAssignmentModal
+        isOpen={showFinalizeModal}
+        config={config}
+        homerooms={homerooms}
+        students={students}
+        hasActiveRoom={Boolean(roomId)}
+        onClose={handleCloseFinalizeModal}
+        onPurgeAllData={handlePurgeAllData}
+        onKeepTemporary24h={handleKeepTemporary24h}
+      />
+
+      <RoomAdminAuthModal
+        isOpen={roomAuthModal !== null}
+        mode={roomAuthModal ?? 'create'}
+        defaultRoomCode={roomId ?? ''}
+        isBusy={isCreatingRoom}
+        errorMessage={roomAuthError}
+        onClose={() => setRoomAuthModal(null)}
+        onSubmit={({ password, roomCode }) => {
+          if (roomAuthModal === 'create') void submitCreateRoom(password);
+          else void submitReconnectRoom(roomCode, password);
+        }}
+      />
+
+      <RestoreBackupModal
+        isOpen={showRestoreBackupModal}
+        onClose={() => setShowRestoreBackupModal(false)}
+        onRestored={handleRestoreEncryptedBackup}
       />
 
       {/* Main Admin Initial / Auto-Timeout / Manual Lock Screen (Item 4 & 5) */}
@@ -2060,6 +2608,22 @@ export default function App() {
           onUnlocked={handleUnlocked}
         />
       )}
+
+      {baseRole === 'admin' && authLockAlert && (
+        <div
+          role="alert"
+          className="fixed bottom-20 left-1/2 -translate-x-1/2 z-40 max-w-xl w-[calc(100%-2rem)] px-4 py-3 rounded-xl bg-rose-700 text-white text-xs font-semibold shadow-xl"
+        >
+          보안 경고: 담임 인증번호 입력 실패가 30회를 넘어 이 방의 담임 로그인이 차단되었습니다.
+          누군가 번호를 추측하고 있을 수 있습니다. [1. 학교·담임 설정]에서 <b>전체 인증번호 재발급</b>을
+          누르고 새 번호를 담임교사에게 다시 전달해 주세요.
+        </div>
+      )}
+
+      <footer className="mt-10 mb-6 flex items-center justify-center gap-1.5 text-[11px] text-slate-400 select-none">
+        <span aria-hidden="true">🐯</span>
+        <span>© 2026 TigerT. All rights reserved.</span>
+      </footer>
 
       {/* Non-intrusive Toast Notification */}
       {toastMessage && (

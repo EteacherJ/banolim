@@ -3,7 +3,7 @@ import {
   analyzeClassAssignmentPlan,
   checkRateLimit,
   PlanAnalyzerError,
-} from '../server/planAnalyzer';
+} from '../server/planAnalyzer.js';
 
 interface VercelRequest extends IncomingMessage {
   body?: unknown;

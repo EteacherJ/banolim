@@ -6,16 +6,12 @@ import {
   analyzeClassAssignmentPlan,
   checkRateLimit,
   PlanAnalyzerError,
-} from './server/planAnalyzer';
-import { buildGitHubPackage } from './server/githubPackager';
+} from './server/planAnalyzer.js';
+import { NeisSchoolError, searchElementarySchools } from './server/neisSchools.js';
 import {
-  authenticateTeacherInRoom,
-  createWorkspaceRoom,
-  extractBearerToken,
-  getWorkspaceRoom,
-  updateWorkspaceRoom,
-  WorkspaceStoreError,
-} from './server/workspaceStore';
+  CLEAR_SITE_DATA_HEADER,
+  handleWorkspaceRequest,
+} from './server/httpHandlers.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -30,141 +26,70 @@ async function startServer() {
   // Security headers (iframe-compatible for preview & Vercel)
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+    if (process.env.NODE_ENV === 'production') {
+      res.setHeader(
+        'Content-Security-Policy',
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://fonts.googleapis.com; font-src 'self' data: https://cdn.jsdelivr.net https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+      );
+    }
     next();
   });
 
-  // Allow up to 15mb JSON payload strictly for base64 PDF upload (validated <= 10MB decoded)
-  app.use('/api', express.json({ limit: '15mb' }));
+  // Vercel 함수 요청 한도와 동일하게 4.5MB로 제한 (PDF 3MB 이하)
+  app.use('/api', express.json({ limit: '4.5mb' }));
 
   app.get('/api/health', (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.json({ ok: true });
   });
 
-  // Collaborative multi-teacher workspace room endpoints (compatible with Vercel /api/workspace)
-  app.post('/api/workspace', (req, res) => {
+  // NEIS Elementary School search proxy endpoint (compatible with Vercel /api/schools)
+  app.get('/api/schools', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
-    if (!checkRateLimit(`ws-create:${clientIp}`)) {
-      res.status(429).json({ error: '요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.' });
+    if (!checkRateLimit(`schools:${clientIp}`)) {
+      res.status(429).json({ error: '검색 요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.' });
       return;
     }
-
-    const roomId = typeof req.query.roomId === 'string' ? req.query.roomId : '';
-    const action = typeof req.query.action === 'string' ? req.query.action : '';
-
+    const q = typeof req.query.q === 'string' ? req.query.q : '';
     try {
-      if (roomId && action === 'auth') {
-        const result = authenticateTeacherInRoom(
-          roomId,
-          (req.body as { authCode?: unknown } | undefined)?.authCode
-        );
-        res.status(200).json(result);
-        return;
-      }
-      const created = createWorkspaceRoom(req.body);
-      res.status(201).json(created);
-    } catch (err) {
-      if (err instanceof WorkspaceStoreError) {
-        res.status(err.statusCode).json({ error: err.message });
-        return;
-      }
-      res.status(500).json({ error: '공동작업 방 생성 중 오류가 발생했습니다.' });
-    }
-  });
-
-  app.get('/api/workspace', (req, res) => {
-    res.setHeader('Cache-Control', 'no-store');
-    const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
-    if (!checkRateLimit(`ws-get:${clientIp}`)) {
-      res.status(429).json({ error: '요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.' });
-      return;
-    }
-    const roomId = typeof req.query.roomId === 'string' ? req.query.roomId : '';
-    const bearer = extractBearerToken(req.headers.authorization);
-    try {
-      const result = getWorkspaceRoom(roomId, bearer);
+      const result = await searchElementarySchools(q);
       res.status(200).json(result);
     } catch (err) {
-      if (err instanceof WorkspaceStoreError) {
+      if (err instanceof NeisSchoolError) {
         res.status(err.statusCode).json({ error: err.message });
         return;
       }
-      res.status(500).json({ error: '공동작업 방 조회 중 오류가 발생했습니다.' });
+      res.status(500).json({ error: '초등학교 검색 중 서버 오류가 발생했습니다.' });
     }
   });
 
-  app.put('/api/workspace', (req, res) => {
+  // 담임교사 공동작업 방 API (Vercel /api/workspace 와 동일한 처리기 사용)
+  app.all('/api/workspace', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
-    const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
-    if (!checkRateLimit(`ws-put:${clientIp}`)) {
-      res.status(429).json({ error: '요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.' });
-      return;
+    const query: Record<string, string> = {};
+    for (const [k, v] of Object.entries(req.query)) {
+      if (typeof v === 'string') query[k] = v.slice(0, 200);
     }
-    const roomId = typeof req.query.roomId === 'string' ? req.query.roomId : '';
-    const bearer = extractBearerToken(req.headers.authorization);
-    try {
-      const result = updateWorkspaceRoom(roomId, bearer, req.body);
-      res.status(200).json(result);
-    } catch (err) {
-      if (err instanceof WorkspaceStoreError) {
-        res.status(err.statusCode).json({ error: err.message });
-        return;
-      }
-      res.status(500).json({ error: '공동작업 방 저장 중 오류가 발생했습니다.' });
-    }
+    const result = await handleWorkspaceRequest({
+      method: req.method,
+      query,
+      headers: req.headers,
+      body: req.body,
+      clientIp: req.ip || req.socket.remoteAddress || 'unknown',
+    });
+    res.status(result.status).json(result.body);
   });
 
-  app.get('/api/github-package/manifest', (req, res) => {
+  // 브라우저 로컬 데이터 완전 삭제 (Clear-Site-Data)
+  app.post('/api/wipe', (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
-    const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
-    if (!checkRateLimit(`gh-manifest:${clientIp}`)) {
-      res.status(429).json({
-        error: '요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.',
-      });
-      return;
-    }
-
-    try {
-      const { manifest } = buildGitHubPackage(__dirname);
-      res.status(200).json({ manifest });
-    } catch (err) {
-      const rawMsg = err instanceof Error ? err.message : '';
-      const safeMsg = rawMsg.startsWith('보안 검사 실패:')
-        ? rawMsg
-        : 'GitHub 패키지 목록을 불러오지 못했습니다.';
-      res.status(500).json({ error: safeMsg });
-    }
-  });
-
-  app.get('/api/github-package/download', (req, res) => {
-    res.setHeader('Cache-Control', 'no-store');
-    const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
-    if (!checkRateLimit(`gh-download:${clientIp}`)) {
-      res.status(429).json({
-        error: '요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.',
-      });
-      return;
-    }
-
-    try {
-      const { zipBuffer, manifest } = buildGitHubPackage(__dirname);
-      res.setHeader('Content-Type', 'application/zip');
-      res.setHeader(
-        'Content-Disposition',
-        `attachment; filename="${manifest.archiveFileName}"`
-      );
-      res.setHeader('Content-Length', String(zipBuffer.length));
-      res.status(200).send(zipBuffer);
-    } catch (err) {
-      const rawMsg = err instanceof Error ? err.message : '';
-      const safeMsg = rawMsg.startsWith('보안 검사 실패:')
-        ? rawMsg
-        : 'GitHub 배포용 ZIP 생성 중 오류가 발생했습니다.';
-      res.status(500).json({ error: safeMsg });
-    }
+    res.setHeader('Clear-Site-Data', CLEAR_SITE_DATA_HEADER);
+    res.json({ wiped: true });
   });
 
   app.post('/api/analyze-plan', async (req, res) => {

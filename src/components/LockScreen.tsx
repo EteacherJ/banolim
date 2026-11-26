@@ -9,9 +9,10 @@ import {
 } from 'lucide-react';
 import { AutoLockMinutes } from '../types/classAssignment';
 import {
+  ADMIN_PASSWORD_RULE_TEXT,
   isUsingDefaultAdminPassword,
+  unlockWithPassword,
   updateAdminPassword,
-  verifyAdminPassword,
 } from '../utils/lockAuth';
 
 interface LockScreenProps {
@@ -20,7 +21,11 @@ interface LockScreenProps {
   mainAdminLabel: string;
   autoLockMinutes: AutoLockMinutes;
   lockReason: 'initial' | 'timeout' | 'manual';
-  onUnlocked: (passwordUpdated?: boolean) => void;
+  onUnlocked: (
+    passwordUpdated: boolean,
+    vaultKey: CryptoKey,
+    previousVaultKey?: CryptoKey | null
+  ) => void;
 }
 
 export const LockScreen: React.FC<LockScreenProps> = ({
@@ -45,8 +50,8 @@ export const LockScreen: React.FC<LockScreenProps> = ({
     setErrorMsg(null);
     setSubmitting(true);
     try {
-      const ok = await verifyAdminPassword(passwordInput);
-      if (!ok) {
+      const result = await unlockWithPassword(passwordInput);
+      if (!result.ok) {
         setErrorMsg(
           isDefaultPw
             ? '비밀번호가 일치하지 않습니다. 초기 비밀번호는 0000 입니다.'
@@ -54,8 +59,18 @@ export const LockScreen: React.FC<LockScreenProps> = ({
         );
         return;
       }
+      if (!result.vaultKey) {
+        // 초기 비밀번호(0000)로는 학생 데이터를 저장할 수 없으므로 개인 비밀번호 설정으로 이동
+        setCurrentPassword(passwordInput.trim());
+        setPasswordInput('');
+        setMode('setup');
+        setErrorMsg(
+          '처음 사용하시는군요. 학생 정보 보호를 위해 개인 비밀번호를 먼저 설정해 주세요. 이 비밀번호로 이 PC에 저장되는 반편성 자료가 암호화됩니다.'
+        );
+        return;
+      }
       setPasswordInput('');
-      onUnlocked(false);
+      onUnlocked(false, result.vaultKey);
     } finally {
       setSubmitting(false);
     }
@@ -78,7 +93,7 @@ export const LockScreen: React.FC<LockScreenProps> = ({
       setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');
-      onUnlocked(true);
+      if (result.vaultKey) onUnlocked(true, result.vaultKey, result.previousVaultKey ?? null);
     } finally {
       setSubmitting(false);
     }
@@ -264,7 +279,7 @@ export const LockScreen: React.FC<LockScreenProps> = ({
                   htmlFor="new-admin-pw"
                   className="block text-xs font-semibold text-slate-700 mb-1"
                 >
-                  새 개인 비밀번호 (4~20자)
+                  새 개인 비밀번호 ({ADMIN_PASSWORD_RULE_TEXT})
                 </label>
                 <input
                   id="new-admin-pw"
