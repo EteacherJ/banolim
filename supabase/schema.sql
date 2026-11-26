@@ -32,6 +32,8 @@ create index if not exists class_rooms_expires_at_idx on public.class_rooms (exp
 alter table public.class_rooms enable row level security;
 alter table public.class_rooms force row level security;
 revoke all on table public.class_rooms from anon, authenticated;
+-- 서버(secret/service_role 키)만 접근 허용 – 'API 자동 권한 부여'를 꺼 둔 프로젝트에서도 동작
+grant select, insert, update, delete on table public.class_rooms to service_role;
 
 -- ---------------------------------------------------------------------
 -- 인증 시도 원자적 처리 (6자리 번호 무차별 대입 방지)
