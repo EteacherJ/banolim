@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { CopyrightNotice } from './TigerT';
 import {
   AlertCircle,
   ArrowRight,
@@ -337,6 +338,7 @@ export const LockScreen: React.FC<LockScreenProps> = ({
               </button>
             </form>
           )}
+          <CopyrightNotice className="pt-4 mt-2 border-t border-slate-100" />
         </div>
       </div>
     </div>

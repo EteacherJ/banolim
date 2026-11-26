@@ -1,4 +1,5 @@
 import React from 'react';
+import { COPYRIGHT_TEXT, OWNER, TigerIcon } from './TigerT';
 import {
   Download,
   Eye,
@@ -64,6 +65,13 @@ export const Header: React.FC<HeaderProps> = ({
           >
             스마트 반편성
           </button>
+          <span
+            className="hidden sm:inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 whitespace-nowrap"
+            title={`만든 사람 ${OWNER} · ${COPYRIGHT_TEXT}`}
+          >
+            <TigerIcon size={22} />
+            {OWNER}
+          </span>
           {isMainAdminUser ? (
             <span className="hidden 2xl:inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-bold text-indigo-800 bg-indigo-50 border border-indigo-200 rounded-md whitespace-nowrap">
               <ShieldCheck className="w-3 h-3" aria-hidden="true" />

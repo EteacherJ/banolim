@@ -159,6 +159,8 @@ export async function exportAssignmentToExcel(
     });
   }
 
+  summaryRows.push([], [textCell('스마트 반편성 · © 2026 TigerT. All rights reserved.')]);
+
   sheets.push({
     sheet: '반편성 요약',
     data: summaryRows,

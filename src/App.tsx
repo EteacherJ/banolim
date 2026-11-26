@@ -49,6 +49,7 @@ import {
   wipeAllBrowserData,
   type VaultData,
 } from './utils/localVault';
+import { CopyrightNotice } from './components/TigerT';
 import { RoomAdminAuthModal, type RoomAdminAuthMode } from './components/RoomAdminAuthModal';
 
 interface PersistedState {
@@ -2624,9 +2625,8 @@ export default function App() {
         </div>
       )}
 
-      <footer className="mt-10 mb-6 flex items-center justify-center gap-1.5 text-[11px] text-slate-400 select-none">
-        <span aria-hidden="true">🐯</span>
-        <span>© 2026 TigerT. All rights reserved.</span>
+      <footer className="mt-10 mb-6 border-t border-slate-200 pt-4">
+        <CopyrightNotice iconSize={22} />
       </footer>
 
       {/* Non-intrusive Toast Notification */}
