@@ -2166,6 +2166,64 @@ export default function App() {
     [config.planRules, config.weights, notify, pushUndoStep]
   );
 
+  // 균형 자동 조정 제안 적용 / 추천 교환 적용 (평가 점수는 바꾸지 않고 반 배정만 고정)
+  const handleApplyBalanceMoves = useCallback(
+    (
+      moves: Array<{ studentId: string; toClass: number; reason: string; swappedWithName?: string }>,
+      label: string
+    ) => {
+      if (moves.length === 0) return;
+      const prev = studentsRef.current;
+      pushUndoStep(prev, label);
+      const useKorean = config.planRules.koreanClassNames;
+      const shouldRecordNote = config.planRules.recordAdjustmentNote;
+      const nowStr = new Date().toLocaleTimeString('ko-KR', {
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+      const moveMap = new Map(moves.map((m) => [m.studentId, m]));
+      const nextStudents = prev.map((s) => {
+        const m = moveMap.get(s.id);
+        if (!m || !s.assignedClassNumber || s.assignedClassNumber === m.toClass) return s;
+        const score = calculateCompositeScore(s, config.weights);
+        const fromLabel = getClassDisplayName(s.assignedClassNumber, useKorean);
+        const toLabel = getClassDisplayName(m.toClass, useKorean);
+        const noteEntry = `[균형조정] ${m.reason} (${fromLabel}→${toLabel}${
+          m.swappedWithName ? `, ${m.swappedWithName} 맞교환` : ''
+        })`;
+        return {
+          ...s,
+          assignedClassNumber: m.toClass,
+          note: shouldRecordNote ? appendNote(s.note, noteEntry) : s.note,
+          scoreAdjustment: {
+            originalLearning: s.scoreAdjustment?.originalLearning ?? s.learning,
+            originalBehavior: s.scoreAdjustment?.originalBehavior ?? s.behavior,
+            originalSocial: s.scoreAdjustment?.originalSocial ?? s.social,
+            previousScore: score,
+            newScore: score,
+            fromClassNumber: s.assignedClassNumber,
+            toClassNumber: m.toClass,
+            swappedWithName: m.swappedWithName,
+            mode: 'balance_auto' as const,
+            reason: `${label}: ${m.reason}`,
+            adjustedAt: nowStr,
+          },
+        };
+      });
+      studentsRef.current = nextStudents;
+      setStudents(nextStudents);
+      notify(`${label} 적용 완료 – ${moves.length}명의 반 배정이 조정되었습니다. (되돌리기 가능)`);
+    },
+    [config.planRules, config.weights, notify, pushUndoStep]
+  );
+
+  const handleUpdateBurdenWeights = useCallback(
+    (next: NonNullable<SchoolConfig['burdenWeights']>) => {
+      setConfig((c) => ({ ...c, burdenWeights: next }));
+    },
+    []
+  );
+
   const handleSwapStudents = useCallback(
     (
       studentAId: string,
@@ -2564,6 +2622,8 @@ export default function App() {
           onRunAutoAssign={handleRunAutoAssign}
           onMoveStudent={handleMoveStudent}
           onSwapStudents={handleSwapStudents}
+          onApplyBalanceMoves={handleApplyBalanceMoves}
+          onUpdateBurdenWeights={handleUpdateBurdenWeights}
           onRestoreOriginalScore={handleRestoreOriginalScore}
           onUndo={handleUndo}
           onUndoSteps={handleUndoSteps}

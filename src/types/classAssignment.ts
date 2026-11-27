@@ -38,7 +38,7 @@ export interface ScoreAdjustmentMeta {
   fromClassNumber: number;
   toClassNumber: number;
   swappedWithName?: string;
-  mode: 'swap_sync' | 'solo_calibrate';
+  mode: 'swap_sync' | 'solo_calibrate' | 'balance_auto';
   reason: string;
   adjustedAt: string;
 }
@@ -120,6 +120,17 @@ export interface SchoolConfig {
   autoLockMinutes: AutoLockMinutes;   // 자동 화면 잠금 시간 (5 | 10 | 20분)
   weights: ScoreWeights;
   planRules: AssignmentPlanRules;
+  /** 특이사항 지도 부담 점수 (균형 점검·자동 조정 제안용) */
+  burdenWeights?: {
+    comboAV: number;
+    specialClass: number;
+    violence: number;
+    adhd: number;
+    basicLearning: number;
+    underachiever: number;
+    dyslexia: number;
+    relation: number;
+  };
 }
 
 export interface ConflictAlert {

@@ -1,4 +1,12 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { BalanceAdvisorPanel } from './BalanceAdvisorPanel';
+import {
+  DEFAULT_BURDEN_WEIGHTS,
+  computeClassBalance,
+  recommendSwapPartners,
+  studentBurden,
+  type BurdenWeights,
+} from '../utils/balanceAdvisor';
 import {
   AlertTriangle,
   ArrowLeftRight,
@@ -74,6 +82,11 @@ interface GradeBoardViewProps {
     syncScores?: boolean
   ) => void;
   onRestoreOriginalScore: (studentId: string) => void;
+  onApplyBalanceMoves: (
+    moves: Array<{ studentId: string; toClass: number; reason: string; swappedWithName?: string }>,
+    label: string
+  ) => void;
+  onUpdateBurdenWeights: (next: BurdenWeights) => void;
   onUndo: () => void;
   onUndoSteps: (stepsCount: number) => void;
   onRedo: () => void;
@@ -104,6 +117,8 @@ export const GradeBoardView: React.FC<GradeBoardViewProps> = ({
   onMoveStudent,
   onSwapStudents,
   onRestoreOriginalScore,
+  onApplyBalanceMoves,
+  onUpdateBurdenWeights,
   onUndo,
   onUndoSteps,
   onRedo,
@@ -118,6 +133,20 @@ export const GradeBoardView: React.FC<GradeBoardViewProps> = ({
     maskStudentNamesInText(raw, allStudentNames, maskStudentNames);
 
   const [editMode, setEditMode] = useState(true);
+
+  // 특이사항 균형(지도 부담 지수) – 드래그 미리보기·교환 추천용
+  const burdenWeights: BurdenWeights = useMemo(
+    () => ({ ...DEFAULT_BURDEN_WEIGHTS, ...(config.burdenWeights ?? {}) }),
+    [config.burdenWeights]
+  );
+  const labelOfClass = useCallback(
+    (n: number) => getClassDisplayName(n, config.planRules.koreanClassNames),
+    [config.planRules.koreanClassNames]
+  );
+  const classBalances = useMemo(
+    () => computeClassBalance(students, config.classCount, config.weights, burdenWeights),
+    [students, config.classCount, config.weights, burdenWeights]
+  );
   const [moveStrategy, setMoveStrategy] = useState<MoveSyncStrategy>('swap_sync');
   const [syncScoresOnManualSwap, setSyncScoresOnManualSwap] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
@@ -569,6 +598,17 @@ export const GradeBoardView: React.FC<GradeBoardViewProps> = ({
         return a.name.localeCompare(b.name, 'ko');
       });
   }, [students, selectedStudent, swapClassFilter]);
+
+  const balanceRecommendations = useMemo(() => {
+    if (!selectedStudent || !selectedStudent.assignedClassNumber) return [];
+    return recommendSwapPartners(students, selectedStudent.id, {
+      classCount: config.classCount,
+      weights: config.weights,
+      rules: config.planRules,
+      bw: burdenWeights,
+      labelOf: labelOfClass,
+    });
+  }, [selectedStudent, students, config.classCount, config.weights, config.planRules, burdenWeights, labelOfClass]);
 
   const gridColumnsClass =
     config.classCount <= 3
@@ -1282,6 +1322,17 @@ export const GradeBoardView: React.FC<GradeBoardViewProps> = ({
         </div>
       </section>
 
+      <BalanceAdvisorPanel
+        config={config}
+        students={students}
+        labelOf={labelOfClass}
+        formatName={formatName}
+        editMode={editMode}
+        onEnableEditMode={() => setEditMode(true)}
+        onApplyMoves={onApplyBalanceMoves}
+        onUpdateBurdenWeights={onUpdateBurdenWeights}
+      />
+
       {/* N-Class Assignment Board (가반, 나반, 다반, 라반, 마반, 바반 ...) */}
       <section className={`grid ${gridColumnsClass} gap-4 items-start`}>
         {classStats.map((stat) => {
@@ -1377,6 +1428,36 @@ export const GradeBoardView: React.FC<GradeBoardViewProps> = ({
                     )}
                   </div>
                 </div>
+
+                {(() => {
+                  const bal = classBalances[stat.classNumber - 1];
+                  const dragged = draggingStudentId
+                    ? students.find((x) => x.id === draggingStudentId)
+                    : null;
+                  if (!bal) return null;
+                  if (dragged && dragOverClass && dragged.assignedClassNumber !== dragOverClass) {
+                    const b = studentBurden(dragged, burdenWeights);
+                    if (stat.classNumber === dragOverClass) {
+                      return (
+                        <p className="text-[11px] font-bold text-indigo-800 bg-indigo-100 rounded-md px-2 py-1">
+                          놓으면 부담 지수 {bal.burden.toFixed(1)} → {(bal.burden + b).toFixed(1)}
+                        </p>
+                      );
+                    }
+                    if (stat.classNumber === dragged.assignedClassNumber) {
+                      return (
+                        <p className="text-[11px] font-bold text-slate-700 bg-slate-100 rounded-md px-2 py-1">
+                          빠지면 부담 지수 {bal.burden.toFixed(1)} → {(bal.burden - b).toFixed(1)}
+                        </p>
+                      );
+                    }
+                  }
+                  return (
+                    <p className="text-[10px] text-slate-500">
+                      지도 부담 지수 <b className="text-slate-800 tabular-nums">{bal.burden.toFixed(1)}</b>
+                    </p>
+                  );
+                })()}
 
                 {/* 3-Cell Tabular Stats Strip: Boys / Girls / Special+Academic with Percentages */}
                 <div className="grid grid-cols-3 bg-white/95 rounded-lg border border-slate-200/80 divide-x divide-slate-200 text-center overflow-hidden">
@@ -1621,8 +1702,17 @@ export const GradeBoardView: React.FC<GradeBoardViewProps> = ({
                             <div className="mt-1 flex items-center gap-1 text-[10px] font-bold text-amber-900">
                               <ArrowLeftRight className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
                               <span className="truncate">
-                                점수동기화 ({adj.previousScore.toFixed(1)}→{adj.newScore.toFixed(1)}
-                                {adj.swappedWithName ? ` · ${formatName(adj.swappedWithName)}` : ''})
+                                {adj.mode === 'balance_auto' ? (
+                                  <>
+                                    균형조정 ({labelOfClass(adj.fromClassNumber)}→{labelOfClass(adj.toClassNumber)}
+                                    {adj.swappedWithName ? ` · ${formatName(adj.swappedWithName)}` : ''})
+                                  </>
+                                ) : (
+                                  <>
+                                    점수동기화 ({adj.previousScore.toFixed(1)}→{adj.newScore.toFixed(1)}
+                                    {adj.swappedWithName ? ` · ${formatName(adj.swappedWithName)}` : ''})
+                                  </>
+                                )}
                               </span>
                             </div>
                           )}
@@ -1810,6 +1900,55 @@ export const GradeBoardView: React.FC<GradeBoardViewProps> = ({
                 </strong>
               </div>
             </div>
+
+            {balanceRecommendations.length > 0 && (
+              <div className="rounded-lg border border-emerald-200 bg-emerald-50/60 p-3 space-y-2">
+                <p className="text-xs font-bold text-emerald-900">
+                  균형 추천 교환 상대 (같은 성별 · 점수 비슷 · 특이사항 쏠림이 줄어드는 순)
+                </p>
+                <ul className="space-y-1.5">
+                  {balanceRecommendations.map((r) => (
+                    <li key={r.partner.id} className="flex items-center justify-between gap-2 text-xs">
+                      <span className="min-w-0">
+                        <b>{formatName(r.partner.name)}</b>{' '}
+                        <span className="text-slate-500">
+                          ({labelOfClass(r.partner.assignedClassNumber ?? 0)} ·{' '}
+                          {calculateCompositeScore(r.partner, config.weights).toFixed(2)}점)
+                        </span>
+                        <span className="block text-[10px] text-slate-500">{r.afterIssue}</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const me = selectedStudent!;
+                          onApplyBalanceMoves(
+                            [
+                              {
+                                studentId: me.id,
+                                toClass: r.partner.assignedClassNumber!,
+                                reason: '균형 추천 교환',
+                                swappedWithName: r.partner.name,
+                              },
+                              {
+                                studentId: r.partner.id,
+                                toClass: me.assignedClassNumber!,
+                                reason: '균형 추천 교환',
+                                swappedWithName: me.name,
+                              },
+                            ],
+                            `${me.name} ↔ ${r.partner.name} 균형 교환`
+                          );
+                          setSelectedStudentId(null);
+                        }}
+                        className="shrink-0 px-2.5 py-1 text-[11px] font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-md"
+                      >
+                        맞바꾸기
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
 
             <div className="space-y-1.5 text-xs">
               <p className="text-slate-600">

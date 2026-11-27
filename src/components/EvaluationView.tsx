@@ -1,4 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
+import { diagnoseHomeroomPreview, isAcademicKey, isBalanceTarget, studentTraitKeys } from '../utils/balanceAdvisor';
 import {
   ArrowLeftRight,
   ArrowUpDown,
@@ -157,6 +158,65 @@ export const EvaluationView: React.FC<EvaluationViewProps> = ({
       config.planRules,
     ]
   );
+
+  // 특이사항 쏠림 점검: 이 반 학생들이 같은 예정 반으로 몰리는지 확인하고 동점 순서 바꾸기를 추천
+  const labelOfClass = (n: number) => getClassDisplayName(n, config.planRules.koreanClassNames);
+  const clusterIssues = useMemo(
+    () =>
+      diagnoseHomeroomPreview(
+        classStudents,
+        rotationPreview.predictedClassByStudentId,
+        labelOfClass
+      ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [classStudents, rotationPreview, config.planRules.koreanClassNames]
+  );
+  const clusterSuggestions = useMemo(() => {
+    if (clusterIssues.length === 0 || !activeHomeroom) return [];
+    const ranked = [...rotationPreview.rankedBoys, ...rotationPreview.rankedGirls];
+    const out: Array<{ sourceId: string; targetId: string; sourceName: string; targetName: string; after: number }> = [];
+    const seen = new Set<string>();
+    for (const issue of clusterIssues) {
+      for (const sid of issue.studentIds) {
+        const entry = ranked.find((r) => r.student.id === sid);
+        if (!entry) continue;
+        const group = ranked.filter(
+          (r) => r.student.gender === entry.student.gender && r.tieGroupKey === entry.tieGroupKey
+        );
+        for (const partner of group) {
+          if (partner.student.id === sid || isBalanceTarget(partner.student)) continue;
+          const key = `${sid}:${partner.student.id}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          const ids = group.map((g) => g.student.id);
+          const reordered = [...ids];
+          const [moved] = reordered.splice(ids.indexOf(sid), 1);
+          reordered.splice(ids.indexOf(partner.student.id), 0, moved);
+          const tie = new Map(reordered.map((id, i) => [id, i + 1]));
+          const sim = classStudents.map((st) => (tie.has(st.id) ? { ...st, tieOrder: tie.get(st.id) } : st));
+          const simPreview = computeHomeroomRotationPreview(
+            sim,
+            activeHomeroom.classNumber,
+            config.classCount,
+            config.weights,
+            config.planRules
+          );
+          const after = diagnoseHomeroomPreview(sim, simPreview.predictedClassByStudentId, labelOfClass).length;
+          if (after < clusterIssues.length) {
+            out.push({
+              sourceId: sid,
+              targetId: partner.student.id,
+              sourceName: entry.student.name,
+              targetName: partner.student.name,
+              after,
+            });
+          }
+        }
+      }
+    }
+    return out.sort((a, b) => a.after - b.after).slice(0, 3);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [clusterIssues, rotationPreview, classStudents, activeHomeroom, config.classCount, config.weights, config.planRules]);
 
   // Helper to group consecutive ranked students of one gender by tieGroupKey for Candy-Bar rendering
   const buildRankedBlocks = (entries: RankedStudent[], gender: 'M' | 'F') => {
@@ -734,6 +794,12 @@ export const EvaluationView: React.FC<EvaluationViewProps> = ({
                                 onClick={() => handleFocusStudentRow(cell.student.id)}
                                 title={`${panel.key === 'M' ? '남학생' : '여학생'} ${cell.seqOrder}위 편성 · ${formatName(cell.student.name)} (종합 ${cell.compositeScore.toFixed(2)}점${cell.isTied ? ' · 동점' : ''})`}
                                 className={`w-full inline-flex items-center justify-center gap-1 px-1.5 py-1 rounded-md border text-[11px] font-bold transition-colors truncate ${
+                                  studentTraitKeys(cell.student).some((k) => !isAcademicKey(k))
+                                    ? 'ring-2 ring-rose-300 '
+                                    : studentTraitKeys(cell.student).length > 0
+                                    ? 'ring-2 ring-teal-300 '
+                                    : ''
+                                }${
                                   cell.isManualOverride
                                     ? 'bg-amber-100 border-amber-400 text-amber-950'
                                     : isFirstRank
@@ -768,6 +834,46 @@ export const EvaluationView: React.FC<EvaluationViewProps> = ({
           </div>
         ))}
       </section>
+        )}
+
+        {clusterIssues.length > 0 && (
+          <section
+            aria-label="특이사항 쏠림 점검"
+            className="rounded-xl border border-amber-300 bg-amber-50 p-3.5 space-y-2"
+          >
+            <p className="text-xs font-bold text-amber-950">
+              ⚠️ 특이사항 쏠림 점검 – 이 반에서 같은 예정 반으로 특이 학생이 몰립니다
+              <span className="ml-2 font-medium text-amber-900/80">
+                (표에서 <span className="px-1 rounded ring-2 ring-rose-300">특수·행동</span>{' '}
+                <span className="px-1 rounded ring-2 ring-teal-300">학력</span> 학생 표시)
+              </span>
+            </p>
+            <ul className="space-y-0.5 text-xs text-amber-900 list-disc list-inside">
+              {clusterIssues.map((i, idx) => (
+                <li key={idx}>{maskStudentNames ? i.message.replace(/\(.*\)/, '') : i.message}</li>
+              ))}
+            </ul>
+            {clusterSuggestions.length > 0 ? (
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <span className="text-[11px] font-semibold text-amber-950">동점 순서 바꾸기 추천:</span>
+                {clusterSuggestions.map((sg) => (
+                  <button
+                    key={`${sg.sourceId}-${sg.targetId}`}
+                    type="button"
+                    onClick={() => onReorderTiedStudent(activeHomeroom.id, sg.sourceId, sg.targetId)}
+                    className="px-2.5 py-1 text-[11px] font-bold text-white bg-amber-600 hover:bg-amber-700 rounded-md"
+                  >
+                    {formatName(sg.sourceName)} ↔ {formatName(sg.targetName)} 순서 바꾸기
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <p className="text-[11px] text-amber-900/80">
+                평가 점수가 서로 달라 담임 화면에서는 순서를 바꿀 수 없습니다. 메인 관리자의 [학년 전체 편성] 화면에서
+                자동 조정 제안으로 고르게 나눕니다. (점수를 억지로 바꾸지 마세요)
+              </p>
+            )}
+          </section>
         )}
       </div>
 
