@@ -26,7 +26,8 @@ interface LoginViewProps {
   onSelectSchool: (school: NeisSchoolInfo) => void;
   onOpenRestoreBackup: () => void;
   onAuthenticateWithCode: (
-    authCode: string
+    authCode: string,
+    remember?: boolean
   ) => Promise<{ ok: boolean; error?: string }>;
 }
 
@@ -45,6 +46,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
     prefillClassId || homerooms[0]?.id || ''
   );
   const [codeInput, setCodeInput] = useState<string>('');
+  const [rememberLogin, setRememberLogin] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -89,7 +91,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
     setSubmitting(true);
     setErrorMsg(null);
     try {
-      const result = await onAuthenticateWithCode(codeInput);
+      const result = await onAuthenticateWithCode(codeInput, rememberLogin);
       if (!result.ok) {
         setErrorMsg(
           result.error ||
@@ -226,6 +228,22 @@ export const LoginView: React.FC<LoginViewProps> = ({
               </div>
             )}
 
+            {isConnectedRoom && (
+              <label className="flex items-start gap-2 text-xs text-slate-600 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={rememberLogin}
+                  onChange={(e) => setRememberLogin(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                />
+                <span>
+                  <b className="text-slate-800">이 PC에서 로그인 유지 (8시간)</b>
+                  <span className="block text-[11px] text-slate-500">
+                    개인 PC에서만 체크하세요. 체크하지 않아도 이 탭을 닫기 전까지는 새로고침해도 로그인이 유지됩니다.
+                  </span>
+                </span>
+              </label>
+            )}
             <button
               type="submit"
               disabled={submitting || codeInput.length !== 6 || !isSchoolVerified}

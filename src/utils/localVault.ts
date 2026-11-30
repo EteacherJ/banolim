@@ -17,6 +17,8 @@ export interface PersistedSchoolState {
 export interface VaultData {
   activeStorageKey: string | null;
   schools: Record<string, PersistedSchoolState>;
+  /** 공동작업 방 자동 재연결용 관리자 비밀번호 (보관함 전체가 잠금 비밀번호로 암호화됨) */
+  roomPasswords?: Record<string, string>;
 }
 
 const VAULT_STORAGE_KEY = 'smart_class_vault_v3';

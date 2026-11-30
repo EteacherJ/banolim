@@ -60,6 +60,7 @@ interface SetupViewProps {
   authenticatedHomeroomId: string | null;
   roomId: string | null;
   roomInviteUrl: string | null;
+  roomAdminUrl: string | null;
   isRoomConnected: boolean;
   onReconnectRoom: () => void;
   isCreatingRoom: boolean;
@@ -173,6 +174,7 @@ export const SetupView: React.FC<SetupViewProps> = ({
   authenticatedHomeroomId,
   roomId,
   roomInviteUrl,
+  roomAdminUrl,
   isRoomConnected,
   onReconnectRoom,
   isCreatingRoom,
@@ -202,6 +204,7 @@ export const SetupView: React.FC<SetupViewProps> = ({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [copiedAllCodes, setCopiedAllCodes] = useState(false);
   const [copiedInviteUrl, setCopiedInviteUrl] = useState(false);
+  const [copiedAdminUrl, setCopiedAdminUrl] = useState(false);
   const [serverReady, setServerReady] = useState<boolean | null>(null);
   const [showWeights, setShowWeights] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
@@ -1065,6 +1068,43 @@ export const SetupView: React.FC<SetupViewProps> = ({
                     <>
                       <Copy className="w-3.5 h-3.5" aria-hidden="true" />
                       접속 링크 복사
+                    </>
+                  )}
+                </button>
+              </div>
+            )}
+            {roomAdminUrl && isRoomConnected && (
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 bg-amber-50 border border-amber-200 rounded-xl p-2.5">
+                <div className="flex-1 min-w-0">
+                  <p className="text-[11px] font-bold text-amber-950">
+                    메인 관리자 전용 링크 (다른 PC에서 관리자 비밀번호만으로 바로 이어서 작업)
+                  </p>
+                  <p className="text-[10px] text-amber-900/80">
+                    담임교사에게 보내지 마세요. 링크만으로는 열리지 않고 관리자 비밀번호가 꼭 필요합니다.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(roomAdminUrl).then(
+                      () => {
+                        setCopiedAdminUrl(true);
+                        window.setTimeout(() => setCopiedAdminUrl(false), 2000);
+                      },
+                      () => undefined
+                    );
+                  }}
+                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-bold text-amber-950 bg-white border border-amber-300 hover:bg-amber-100 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                >
+                  {copiedAdminUrl ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-emerald-600" aria-hidden="true" />
+                      관리자 링크 복사됨
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                      관리자 링크 복사
                     </>
                   )}
                 </button>

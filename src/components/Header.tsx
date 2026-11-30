@@ -24,6 +24,7 @@ interface HeaderProps {
   onOpenFinalizeModal: () => void;
   onLockNow: () => void;
   onExitTeacherPreview: () => void;
+  onTeacherLogout?: () => void;
 }
 
 const NAV_ITEMS: Array<{ key: ViewKey; step: number; label: string }> = [
@@ -46,6 +47,7 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenFinalizeModal,
   onLockNow,
   onExitTeacherPreview,
+  onTeacherLogout,
 }) => {
   const activeIndex = Math.max(
     0,
@@ -174,6 +176,17 @@ export const Header: React.FC<HeaderProps> = ({
             )}
           </button>
 
+          {onTeacherLogout && (
+            <button
+              type="button"
+              onClick={onTeacherLogout}
+              title="로그아웃 (이 PC에 남은 로그인 유지 정보도 삭제)"
+              className="inline-flex items-center gap-1 px-2.5 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0"
+            >
+              <Lock className="w-3.5 h-3.5 text-slate-700" aria-hidden="true" />
+              로그아웃
+            </button>
+          )}
           {isMainAdminUser && (
             <>
               <button
