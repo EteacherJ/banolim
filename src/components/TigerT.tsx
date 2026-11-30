@@ -2,7 +2,7 @@ import React from 'react';
 
 /** 만든 사람 TigerT – 호랑이 아이콘과 저작권 표시 (모든 TigerT 앱 공통) */
 export const OWNER = 'TigerT';
-export const COPYRIGHT_TEXT = `© 2026 ${OWNER}. All rights reserved.`;
+export const COPYRIGHT_TEXT = `${OWNER}. All rights reserved.`;
 
 export const TigerIcon: React.FC<{ size?: number; className?: string }> = ({
   size = 24,

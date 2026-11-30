@@ -159,7 +159,7 @@ export async function exportAssignmentToExcel(
     });
   }
 
-  summaryRows.push([], [textCell('스마트 반편성 · © 2026 TigerT. All rights reserved.')]);
+  summaryRows.push([], [textCell('초등 반올림 · TigerT. All rights reserved.')]);
 
   sheets.push({
     sheet: '반편성 요약',

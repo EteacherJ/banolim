@@ -122,7 +122,7 @@ export const LockScreen: React.FC<LockScreenProps> = ({
           </div>
           <div>
             <h1 id="lock-screen-title" className="text-lg font-bold tracking-tight">
-              스마트 반편성 · 관리자 잠금
+              초등 반올림 · 관리자 잠금
             </h1>
             <p className="text-xs text-slate-300 mt-0.5">
               {schoolName} · {gradeLabel} ({mainAdminLabel})

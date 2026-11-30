@@ -65,7 +65,7 @@ export const Header: React.FC<HeaderProps> = ({
             onClick={() => onSelectView(isMainAdminUser ? 'setup' : 'login')}
             className="text-base font-bold tracking-tight text-slate-900 hover:text-indigo-700 transition-colors whitespace-nowrap shrink-0"
           >
-            스마트 반편성
+            초등 반올림
           </button>
           <span
             className="hidden sm:inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 whitespace-nowrap"

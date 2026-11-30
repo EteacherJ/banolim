@@ -50,6 +50,7 @@ import {
   type VaultData,
 } from './utils/localVault';
 import { CopyrightNotice } from './components/TigerT';
+import { IntroSplash, shouldShowIntro } from './components/IntroSplash';
 import { TeacherLockOverlay } from './components/TeacherLockOverlay';
 import { isUsingDefaultAdminPassword } from './utils/lockAuth';
 import { clearTeacherSession, loadTeacherSession, saveTeacherSession } from './utils/teacherSession';
@@ -304,6 +305,7 @@ function formatClockTime(iso: string): string {
 }
 
 export default function App() {
+  const [showIntro, setShowIntro] = useState<boolean>(() => shouldShowIntro());
   const [urlBoot] = useState(() => parseInitialUrlParams());
   const [initial] = useState<PersistedState>(() => loadInitialState());
 
@@ -2617,6 +2619,7 @@ export default function App() {
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
+      {showIntro && <IntroSplash onDone={() => setShowIntro(false)} />}
       <Header
         activeView={activeView}
         isMainAdminUser={isMainAdminUser}

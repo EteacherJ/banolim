@@ -75,7 +75,7 @@ export const RestoreBackupModal: React.FC<RestoreBackupModalProps> = ({
       try {
         const parsed = JSON.parse(text) as Partial<EncryptedBackupEnvelope>;
         if (parsed.format !== 'SMARTCLASS_ENCRYPTED_BACKUP_V1') {
-          setErrorMsg('유효한 스마트 반편성 암호화 백업(.smartclass) 파일이 아닙니다.');
+          setErrorMsg('유효한 초등 반올림 암호화 백업(.smartclass) 파일이 아닙니다.');
           return;
         }
         setSelectedFileName(file.name);
