@@ -1,6 +1,7 @@
 # 초등 반올림 — 초등학교 반편성 프로그램
 
-> 이전 이름: 스마트 반편성 (Smart Class Assignment)
+> 사이트: https://banolim-tigert.vercel.app · 저장소: https://github.com/EteacherJ/banolim
+> 이전 이름: 스마트 반편성 (Smart Class Assignment) — 예전 주소(smart-class-assignment-bdzz.vercel.app)도 계속 접속됩니다.
 
 초등학교 학년 진급 반편성을 동학년 담임교사들이 함께 진행하는 웹앱입니다.
 메인 관리자(학년부장)가 학교·학급·인증번호를 설정하고, 각 담임은 **6자리 인증번호**로 자기 반만 입력·제출합니다.
@@ -85,7 +86,7 @@ node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
 
 ### 3-3. GitHub 업로드
 ```bash
-cd smart-class-assignment-final
+cd banolim
 git init
 git add .
 git commit -m "초등 반올림 최종본"
