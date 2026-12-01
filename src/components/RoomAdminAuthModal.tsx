@@ -147,6 +147,7 @@ export const RoomAdminAuthModal: React.FC<RoomAdminAuthModalProps> = ({
               <li>서버에는 비밀번호 원문이 아닌 해시값만 저장되며, 잊어버리면 복구할 수 없습니다.</li>
               <li>학생 데이터는 서버에서 암호화되어 보관되고, 마지막 수정 후 14일이 지나면 자동 삭제됩니다.</li>
               <li>담임교사에게는 접속 링크와 각 반 6자리 인증번호만 전달하세요.</li>
+              <li className="font-semibold text-rose-700">방을 만든 뒤 생성된 접속 링크(담임용·관리자용)를 반드시 메모장 등 별도 장소에 보관하세요. 같은 링크로 접속해야 같은 작업 방에 들어갈 수 있습니다.</li>
             </ul>
           )}
 

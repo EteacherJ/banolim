@@ -22,6 +22,7 @@ import {
   Trash2,
   Users,
   X,
+  BookmarkCheck,
 } from 'lucide-react';
 import {
   AssignmentPlanRules,
@@ -1110,6 +1111,32 @@ export const SetupView: React.FC<SetupViewProps> = ({
                 </button>
               </div>
             )}
+            <div
+              role="note"
+              aria-label="접속 링크 보관 안내"
+              className="flex items-start gap-2.5 bg-rose-50 border border-rose-200 rounded-xl px-3.5 py-3"
+            >
+              <BookmarkCheck className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" aria-hidden="true" />
+              <div className="text-xs text-rose-950 space-y-1">
+                <p className="font-bold">
+                  접속 링크는 반드시 별도의 보관 장소에 저장해 두세요.
+                </p>
+                <ul className="list-disc pl-4 space-y-0.5 text-rose-900/90">
+                  <li>
+                    <strong>같은 링크로 접속해야 같은 작업 방</strong>으로 들어가 이어서 작업할 수 있습니다. (방 번호가 링크 안에 들어 있어요)
+                  </li>
+                  <li>
+                    담임교사 접속 링크와 메인 관리자 전용 링크를 복사해 <strong>메모장·학교 메신저 내게 쓰기·개인 문서</strong> 등 다시 찾을 수 있는 곳에 보관해 주세요.
+                  </li>
+                  <li>
+                    브라우저 기록·캐시를 지우거나 다른 PC·다른 주소로 접속하면 이 화면의 링크가 보이지 않을 수 있습니다. 보관한 링크로 접속하면 됩니다.
+                  </li>
+                  <li>
+                    <strong>'새 접속 링크 다시 생성'</strong>을 누르면 이전 링크와 인증번호는 더 이상 쓸 수 없고, 담임교사에게 새 링크를 다시 보내야 합니다.
+                  </li>
+                </ul>
+              </div>
+            </div>
           </div>
         )}
 
