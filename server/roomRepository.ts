@@ -38,6 +38,8 @@ export interface RoomRepository {
   /** 인증 성공 시 선증가분 되돌리기 */
   authSuccess(roomId: string, kind: AuthKind): Promise<void>;
   purgeExpired(): Promise<void>;
+  /** 만료되지 않은 방 id 목록 (짧은 방 코드로 방을 찾을 때만 사용, 학생 데이터는 읽지 않음) */
+  listActiveRoomIds(): Promise<string[]>;
 }
 
 export class RepositoryError extends Error {
@@ -111,6 +113,16 @@ class SupabaseRoomRepository implements RoomRepository {
 
   private roomFilter(roomId: string): string {
     return `room_id=eq.${encodeURIComponent(roomId)}`;
+  }
+
+  async listActiveRoomIds(): Promise<string[]> {
+    const now = encodeURIComponent(new Date().toISOString());
+    const res = await this.request(
+      `/rest/v1/class_rooms?select=room_id&expires_at=gt.${now}&limit=5000`,
+      { method: 'GET', headers: this.headers() }
+    );
+    const rows = (await res.json()) as Array<{ room_id: string }>;
+    return rows.map((r) => r.room_id);
   }
 
   async insert(row: RoomRow): Promise<void> {
@@ -195,6 +207,13 @@ class SupabaseRoomRepository implements RoomRepository {
 class MemoryRoomRepository implements RoomRepository {
   readonly kind = 'memory' as const;
   private rows = new Map<string, RoomRow>();
+
+  async listActiveRoomIds(): Promise<string[]> {
+    const now = Date.now();
+    return [...this.rows.values()]
+      .filter((r) => Date.parse(r.expires_at) > now)
+      .map((r) => r.room_id);
+  }
 
   async insert(row: RoomRow): Promise<void> {
     if (this.rows.has(row.room_id)) throw new RepositoryError('이미 존재하는 방입니다.', 409);

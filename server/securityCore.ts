@@ -192,3 +192,28 @@ export function validateAdminPasswordStrength(password: unknown): string {
 export function randomRoomSuffix(): string {
   return crypto.randomBytes(16).toString('base64url');
 }
+
+// ---------------------------------------------------------------------------
+// 4) 짧은 방 코드 (예: BAN-7K3Q-M9XD)
+//    방 id에서 서버 비밀키로 계산하므로 DB 구조를 바꾸지 않고 기존 방에도 바로 생깁니다.
+//    코드만으로는 아무것도 볼 수 없고, 인증번호·관리자 비밀번호가 함께 맞아야 접속됩니다.
+// ---------------------------------------------------------------------------
+const ROOM_CODE_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'; // 헷갈리는 I·L·O·U 제외
+
+export function roomCodeFor(roomId: string): string {
+  const digest = crypto.createHmac('sha256', deriveSubKey('room-code')).update(roomId).digest();
+  let out = '';
+  for (let i = 0; i < 8; i += 1) out += ROOM_CODE_ALPHABET[digest[i] & 31];
+  return `${out.slice(0, 4)}-${out.slice(4)}`;
+}
+
+/** 사용자가 입력한 방 코드를 표준형(XXXX-XXXX)으로 정리. 형식이 틀리면 null */
+export function normalizeRoomCode(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  let s = raw.toUpperCase().replace(/[^0-9A-Z]/g, '');
+  if (s.startsWith('BAN') && s.length === 11) s = s.slice(3);
+  s = s.replace(/O/g, '0').replace(/[IL]/g, '1').replace(/U/g, 'V');
+  if (s.length !== 8) return null;
+  for (const ch of s) if (!ROOM_CODE_ALPHABET.includes(ch)) return null;
+  return `${s.slice(0, 4)}-${s.slice(4)}`;
+}

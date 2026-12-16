@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { CopyrightNotice } from './TigerT';
+import { QuickReturnPanel } from './QuickReturnPanel';
 import {
   AlertCircle,
   ArrowRight,
@@ -105,8 +106,9 @@ export const LockScreen: React.FC<LockScreenProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby="lock-screen-title"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 backdrop-blur-md p-4"
+      className="fixed inset-0 z-50 overflow-y-auto bg-slate-950/85 backdrop-blur-md p-4"
     >
+      <div className="min-h-full flex flex-col items-center justify-center gap-4 py-2">
       <div className="w-full max-w-md bg-white rounded-2xl border border-slate-200 shadow-2xl overflow-hidden">
         {/* Top Banner */}
         <div className="px-6 py-5 bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 text-white space-y-2">
@@ -340,6 +342,8 @@ export const LockScreen: React.FC<LockScreenProps> = ({
           )}
           <CopyrightNotice className="pt-4 mt-2 border-t border-slate-100" />
         </div>
+      </div>
+      {lockReason === 'initial' && <QuickReturnPanel />}
       </div>
     </div>
   );

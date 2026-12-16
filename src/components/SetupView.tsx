@@ -63,6 +63,8 @@ interface SetupViewProps {
   roomInviteUrl: string | null;
   roomAdminUrl: string | null;
   isRoomConnected: boolean;
+  /** 링크 없이 다시 들어올 때 쓰는 8자리 방 코드 */
+  roomCode?: string | null;
   onReconnectRoom: () => void;
   isCreatingRoom: boolean;
   isSyncingRoom: boolean;
@@ -177,6 +179,7 @@ export const SetupView: React.FC<SetupViewProps> = ({
   roomInviteUrl,
   roomAdminUrl,
   isRoomConnected,
+  roomCode = null,
   onReconnectRoom,
   isCreatingRoom,
   isSyncingRoom,
@@ -1071,6 +1074,34 @@ export const SetupView: React.FC<SetupViewProps> = ({
                       접속 링크 복사
                     </>
                   )}
+                </button>
+              </div>
+            )}
+            {roomCode && isRoomConnected && (
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 bg-emerald-50 border border-emerald-200 rounded-xl p-2.5">
+                <div className="flex-1 min-w-0">
+                  <p className="text-[11px] font-bold text-emerald-950 flex items-center gap-2 flex-wrap">
+                    방 코드
+                    <span className="font-mono text-base tracking-widest text-emerald-900 bg-white border border-emerald-200 rounded-md px-2 py-0.5">
+                      {roomCode}
+                    </span>
+                  </p>
+                  <p className="text-[10px] text-emerald-900/80 mt-0.5">
+                    링크를 잃어버려도 첫 화면의 &lsquo;링크 없이 다시 들어가기&rsquo;에서 방 코드 + 6자리 인증번호(담임) 또는 관리자 비밀번호(관리자)로 들어올 수 있어요.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(roomCode).then(
+                      () => onNotify(`방 코드 ${roomCode}를 복사했습니다.`),
+                      () => onNotify('방 코드를 직접 적어 두세요.')
+                    );
+                  }}
+                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-bold text-emerald-950 bg-white border border-emerald-300 hover:bg-emerald-100 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                  방 코드 복사
                 </button>
               </div>
             )}

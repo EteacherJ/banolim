@@ -15,6 +15,8 @@ import {
   verifyAdminPasswordHash,
   verifySession,
   type SessionClaims,
+  normalizeRoomCode,
+  roomCodeFor,
 } from './securityCore.js';
 import {
   getRoomRepository,
@@ -351,6 +353,7 @@ function issueAdminToken(row: RoomRow): string {
 // ---------------------------------------------------------------------------
 export async function createWorkspaceRoom(input: unknown): Promise<{
   roomId: string;
+  roomCode: string;
   schoolCode: string;
   adminToken: string;
   version: number;
@@ -411,6 +414,7 @@ export async function createWorkspaceRoom(input: unknown): Promise<{
 
     return {
       roomId,
+      roomCode: roomCodeFor(roomId),
       schoolCode,
       adminToken: issueAdminToken(row),
       version: 1,
@@ -425,6 +429,7 @@ export async function adminLoginToRoom(
   roomId: string,
   passwordRaw: unknown
 ): Promise<{
+  roomCode: string;
   adminToken: string;
   version: number;
   updatedAt: string;
@@ -452,6 +457,7 @@ export async function adminLoginToRoom(
     }
     await repo.authSuccess(roomId, 'admin');
     return {
+      roomCode: roomCodeFor(row.room_id),
       adminToken: issueAdminToken(row),
       version: row.version,
       updatedAt: row.updated_at,
@@ -468,6 +474,7 @@ export async function getWorkspaceRoom(
   bearerToken: string | null
 ): Promise<{
   roomId: string;
+  roomCode?: string;
   role: 'admin' | 'teacher' | 'guest';
   authenticatedHomeroomId: string | null;
   version: number;
@@ -489,6 +496,7 @@ export async function getWorkspaceRoom(
     if (session?.role === 'admin') {
       return {
         ...base,
+        roomCode: roomCodeFor(row.room_id),
         role: 'admin',
         authenticatedHomeroomId: ws.config.mainAdminHomeroomId ?? null,
         workspace: ws,
@@ -498,6 +506,7 @@ export async function getWorkspaceRoom(
     if (session?.role === 'teacher') {
       return {
         ...base,
+        roomCode: roomCodeFor(row.room_id),
         role: 'teacher',
         authenticatedHomeroomId: session.homeroomId,
         workspace: teacherView(ws, session.homeroomId),
@@ -516,6 +525,7 @@ export async function authenticateTeacherInRoom(
   roomId: string,
   authCodeRaw: unknown
 ): Promise<{
+  roomCode: string;
   teacherToken: string;
   homeroomId: string;
   isMainAdminClass: boolean;
@@ -567,6 +577,7 @@ export async function authenticateTeacherInRoom(
     });
 
     return {
+      roomCode: roomCodeFor(row.room_id),
       teacherToken,
       homeroomId: matched.id,
       isMainAdminClass: ws.config.mainAdminHomeroomId === matched.id,
@@ -807,6 +818,48 @@ export async function setWorkspaceTemporaryRetention(
       updated_at: nowIso(),
     });
     return { expiresAt };
+  } catch (err) {
+    wrapError(err);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 짧은 방 코드 + 인증번호(담임) / 관리자 비밀번호(관리자)로 다시 접속
+// 방 코드만으로는 방 id를 알려 주지 않고, 인증까지 성공해야 방 id를 돌려줍니다.
+// ---------------------------------------------------------------------------
+const roomCodeCache = new Map<string, string>(); // roomId → roomCode (계산 결과 캐시)
+
+async function findRoomIdByCode(codeRaw: unknown): Promise<string> {
+  const code = normalizeRoomCode(codeRaw);
+  if (!code) {
+    throw new WorkspaceStoreError('방 코드는 영문·숫자 8자리입니다. 예: 7K3Q-M9XD', 400);
+  }
+  const ids = await getRoomRepository().listActiveRoomIds();
+  for (const id of ids) {
+    let c = roomCodeCache.get(id);
+    if (!c) {
+      c = roomCodeFor(id);
+      roomCodeCache.set(id, c);
+    }
+    if (c === code) return id;
+  }
+  throw new WorkspaceStoreError(
+    '방 코드나 인증 정보가 맞지 않습니다. 메인 관리자에게 방 코드를 다시 확인해 주세요.',
+    404
+  );
+}
+
+export async function codeLoginToRoom(input: unknown): Promise<
+  | ({ role: 'teacher'; roomId: string } & Awaited<ReturnType<typeof authenticateTeacherInRoom>>)
+  | ({ role: 'admin'; roomId: string } & Awaited<ReturnType<typeof adminLoginToRoom>>)
+> {
+  try {
+    const body = (input ?? {}) as { roomCode?: unknown; role?: unknown; authCode?: unknown; password?: unknown };
+    const roomId = await findRoomIdByCode(body.roomCode);
+    if (body.role === 'admin') {
+      return { role: 'admin', roomId, ...(await adminLoginToRoom(roomId, body.password)) };
+    }
+    return { role: 'teacher', roomId, ...(await authenticateTeacherInRoom(roomId, body.authCode)) };
   } catch (err) {
     wrapError(err);
   }

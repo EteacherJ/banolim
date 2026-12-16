@@ -2,6 +2,7 @@ import { checkRateLimit } from './planAnalyzer.js';
 import {
   adminLoginToRoom,
   authenticateTeacherInRoom,
+  codeLoginToRoom,
   createWorkspaceRoom,
   deleteWorkspaceRoom,
   extractBearerToken,
@@ -60,7 +61,7 @@ export async function handleWorkspaceRequest(req: SimpleRequest): Promise<Simple
   const action = req.query.action || '';
 
   // 로그인 시도는 별도로 더 엄격한 IP 제한 (DB 잠금과 이중 방어)
-  const bucket = action === 'auth' || action === 'admin-login' ? 'ws-auth' : `ws-${req.method}`;
+  const bucket = action === 'auth' || action === 'admin-login' || action === 'code-login' ? 'ws-auth' : `ws-${req.method}`;
   if (!checkRateLimit(`${bucket}:${req.clientIp}`, bucket === 'ws-auth' ? 10 : 40)) {
     return { status: 429, body: { error: '요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.' } };
   }
@@ -73,6 +74,9 @@ export async function handleWorkspaceRequest(req: SimpleRequest): Promise<Simple
   try {
     const payload = parseJsonBody(req.body);
 
+    if (req.method === 'POST' && !roomId && action === 'code-login') {
+      return { status: 200, body: await codeLoginToRoom(payload) };
+    }
     if (req.method === 'POST' && !roomId) {
       return { status: 201, body: await createWorkspaceRoom(payload) };
     }

@@ -54,6 +54,7 @@ import { IntroSplash, shouldShowIntro } from './components/IntroSplash';
 import { TeacherLockOverlay } from './components/TeacherLockOverlay';
 import { isUsingDefaultAdminPassword } from './utils/lockAuth';
 import { clearTeacherSession, loadTeacherSession, saveTeacherSession } from './utils/teacherSession';
+import { rememberRecentRoom, takeAdminHandoff } from './utils/recentRooms';
 import { RoomAdminAuthModal, type RoomAdminAuthMode } from './components/RoomAdminAuthModal';
 
 interface PersistedState {
@@ -343,6 +344,12 @@ export default function App() {
     urlBoot.isTeacherInviteLink ? urlBoot.urlRoomId : null
   );
   const [roomToken, setRoomToken] = useState<string | null>(null);
+  // 짧은 방 코드 (서버가 알려 준 값, 방 id와 짝으로 보관해 다른 방으로 바뀌면 자동으로 무시)
+  const [roomCodePair, setRoomCodePair] = useState<{ roomId: string; code: string } | null>(null);
+  const roomCode = roomCodePair && roomCodePair.roomId === roomId ? roomCodePair.code : null;
+  const learnRoomCode = useCallback((rid: string | null | undefined, code: unknown) => {
+    if (rid && typeof code === 'string' && code) setRoomCodePair({ roomId: rid, code });
+  }, []);
   const [authLockAlert, setAuthLockAlert] = useState(false);
   const roomTokenRef = useRef<string | null>(null);
   useEffect(() => {
@@ -462,6 +469,7 @@ export default function App() {
           );
           const data = res.ok ? await res.json() : null;
           if (!cancelled && data && data.role === 'teacher' && data.workspace) {
+            learnRoomCode(urlBoot.urlRoomId, data.roomCode);
             skipNextPushRef.current = true;
             roomVersionRef.current = data.version;
             setRoomToken(saved.token);
@@ -527,7 +535,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [notify, urlBoot.isTeacherInviteLink, urlBoot.urlRoomId]);
+  }, [learnRoomCode, notify, urlBoot.isTeacherInviteLink, urlBoot.urlRoomId]);
 
   // Auto-lock inactivity timer (5 / 10 / 20 minutes - Item 5)
   useEffect(() => {
@@ -643,7 +651,9 @@ export default function App() {
           updatedAt: string;
           workspace: PersistedState;
           authLock?: { hardLocked: boolean };
+          roomCode?: string;
         };
+        learnRoomCode(roomId, data.roomCode);
         if (data.authLock) setAuthLockAlert(Boolean(data.authLock.hardLocked));
         if (data.version > roomVersionRef.current && data.workspace) {
           skipNextPushRef.current = true;
@@ -674,8 +684,37 @@ export default function App() {
         if (!silent) setIsSyncingRoom(false);
       }
     },
-    [handleSessionExpired, notify, roomId, roomToken]
+    [handleSessionExpired, learnRoomCode, notify, roomId, roomToken]
   );
+
+  // ① 이 PC의 '최근 연 방' 목록에 기록 (학교·학년·반 이름과 방 코드만, 학생 자료는 저장 안 함)
+  const recentClassLabel = (() => {
+    if (baseRole !== 'teacher') return '';
+    const hr = homerooms.find((h) => h.id === authenticatedHomeroomId);
+    return hr ? `${hr.classNumber}반 담임` : '';
+  })();
+  useEffect(() => {
+    if (!roomId || !roomToken || isTeacherPreview) return;
+    if (baseRole === 'teacher' && !authenticatedHomeroomId) return;
+    rememberRecentRoom({
+      roomId,
+      role: baseRole === 'teacher' ? 'teacher' : 'admin',
+      roomCode,
+      schoolName: config.schoolName,
+      gradeLabel: config.gradeLabel,
+      classLabel: recentClassLabel,
+    });
+  }, [
+    authenticatedHomeroomId,
+    baseRole,
+    config.gradeLabel,
+    config.schoolName,
+    isTeacherPreview,
+    recentClassLabel,
+    roomCode,
+    roomId,
+    roomToken,
+  ]);
 
   // Periodic polling while connected to a shared room
   useEffect(() => {
@@ -830,6 +869,7 @@ export default function App() {
         skipNextPushRef.current = true;
         roomVersionRef.current = data.version ?? 1;
         rememberRoomPassword(data.roomId, adminPassword);
+        learnRoomCode(data.roomId, data.roomCode);
         setRoomId(data.roomId);
         setRoomToken(data.adminToken);
         setLastSyncedAt(formatClockTime(data.updatedAt || new Date().toISOString()));
@@ -841,46 +881,80 @@ export default function App() {
         setIsCreatingRoom(false);
       }
     },
-    [config, homerooms, notify, rememberRoomPassword, roomId, roomToken, students]
+    [config, homerooms, learnRoomCode, notify, rememberRoomPassword, roomId, roomToken, students]
+  );
+
+  /** 서버에서 받은 관리자 작업 내용을 화면에 반영 (비밀번호 재연결·방 코드 접속 공통) */
+  const applyAdminRoomData = useCallback(
+    (
+      targetRoomId: string,
+      data: {
+        adminToken: string;
+        version?: number;
+        updatedAt: string;
+        workspace: PersistedState;
+        authLock?: { hardLocked?: boolean };
+        roomCode?: string;
+      }
+    ) => {
+      const normalized = normalizeLoadedState(data.workspace);
+      skipNextPushRef.current = true;
+      roomVersionRef.current = data.version ?? 1;
+      setConfig(normalized.config);
+      setHomerooms(normalized.homerooms);
+      studentsRef.current = normalized.students;
+      setStudents(normalized.students);
+      setActiveHomeroomId(normalized.homerooms[0]?.id || 'class-1');
+      learnRoomCode(targetRoomId, data.roomCode);
+      setRoomId(targetRoomId);
+      setRoomToken(data.adminToken);
+      setLastSyncedAt(formatClockTime(data.updatedAt));
+      setAuthLockAlert(Boolean(data.authLock?.hardLocked));
+      setRoomAuthModal(null);
+      lastActivityRef.current = Date.now();
+    },
+    [learnRoomCode]
   );
 
   const submitReconnectRoom = useCallback(
-    async (targetRoomId: string, password: string, opts: { auto?: boolean } = {}) => {
+    async (targetInput: string, password: string, opts: { auto?: boolean } = {}) => {
       setIsCreatingRoom(true);
       setRoomAuthError(null);
+      // 긴 방 id 대신 8자리 방 코드(예: 7K3Q-M9XD)를 넣어도 연결
+      const isShortCode = /^[0-9A-Za-z]{4}-?[0-9A-Za-z]{4}$/.test(targetInput.trim());
       try {
-        const res = await fetch(
-          `/api/workspace?roomId=${encodeURIComponent(targetRoomId)}&action=admin-login`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ password }),
-          }
-        );
+        const res = isShortCode
+          ? await fetch('/api/workspace?action=code-login', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ roomCode: targetInput.trim(), role: 'admin', password }),
+            })
+          : await fetch(
+              `/api/workspace?roomId=${encodeURIComponent(targetInput)}&action=admin-login`,
+              {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ password }),
+              }
+            );
         const data = await res.json().catch(() => ({}));
-        if (!res.ok || !data.adminToken || !data.workspace) {
+        const targetRoomId: string = isShortCode
+          ? typeof data?.roomId === 'string'
+            ? data.roomId
+            : ''
+          : targetInput;
+        if (!res.ok || !data.adminToken || !data.workspace || !targetRoomId) {
           const msg =
             typeof data?.error === 'string' ? data.error : '공동작업 방에 다시 연결하지 못했습니다.';
-          if (res.status === 401 || res.status === 404) rememberRoomPassword(targetRoomId, null);
+          if (!isShortCode && (res.status === 401 || res.status === 404)) {
+            rememberRoomPassword(targetInput, null);
+          }
           setRoomAuthError(opts.auto ? `자동 재연결 실패: ${msg}` : msg);
           if (opts.auto) setRoomAuthModal('reconnect');
           return;
         }
         rememberRoomPassword(targetRoomId, password);
-        const normalized = normalizeLoadedState(data.workspace as PersistedState);
-        skipNextPushRef.current = true;
-        roomVersionRef.current = data.version ?? 1;
-        setConfig(normalized.config);
-        setHomerooms(normalized.homerooms);
-        studentsRef.current = normalized.students;
-        setStudents(normalized.students);
-        setActiveHomeroomId(normalized.homerooms[0]?.id || 'class-1');
-        setRoomId(targetRoomId);
-        setRoomToken(data.adminToken);
-        setLastSyncedAt(formatClockTime(data.updatedAt));
-        setAuthLockAlert(Boolean(data.authLock?.hardLocked));
-        setRoomAuthModal(null);
-        lastActivityRef.current = Date.now();
+        applyAdminRoomData(targetRoomId, data);
         notify(
           opts.auto
             ? '이전 작업 내용을 불러오고 공동작업 방에 자동으로 다시 연결했습니다.'
@@ -893,7 +967,29 @@ export default function App() {
         setIsCreatingRoom(false);
       }
     },
-    [notify, rememberRoomPassword]
+    [applyAdminRoomData, notify, rememberRoomPassword]
+  );
+
+  /** 첫 화면에서 방 코드 + 관리자 비밀번호로 로그인한 직후: 받은 관리자 세션으로 바로 연결 */
+  const connectWithAdminHandoff = useCallback(
+    async (targetRoomId: string): Promise<boolean> => {
+      const token = takeAdminHandoff(targetRoomId);
+      if (!token) return false;
+      try {
+        const res = await fetch(`/api/workspace?roomId=${encodeURIComponent(targetRoomId)}`, {
+          cache: 'no-store',
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const data = res.ok ? await res.json() : null;
+        if (!data || data.role !== 'admin' || !data.workspace) return false;
+        applyAdminRoomData(targetRoomId, { ...data, adminToken: token });
+        notify('방 코드로 메인 관리자 작업 방에 연결했습니다.');
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    [applyAdminRoomData, notify]
   );
 
   // 관리자 링크(서버 전용 모드)의 화면 잠금: 연결을 끊고 화면의 학생 정보를 지운 뒤 비밀번호 재입력
@@ -910,7 +1006,17 @@ export default function App() {
 
   // 관리자 링크로 처음 접속한 PC: 바로 관리자 비밀번호 입력창 열기
   useEffect(() => {
-    if (serverOnlyAdmin) setRoomAuthModal('reconnect');
+    if (!serverOnlyAdmin) return;
+    let cancelled = false;
+    void (async () => {
+      const ok = urlBoot.urlRoomId ? await connectWithAdminHandoff(urlBoot.urlRoomId) : false;
+      if (!ok && !cancelled) setRoomAuthModal('reconnect');
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // 처음 한 번만 실행
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [serverOnlyAdmin]);
 
   // NEIS Elementary School selection & strict per-school data isolation
@@ -1486,6 +1592,7 @@ export default function App() {
           }
           skipNextPushRef.current = true;
           roomVersionRef.current = data.version ?? 1;
+          learnRoomCode(roomId, data.roomCode);
           saveTeacherSession({
             roomId,
             token: data.teacherToken,
@@ -1638,7 +1745,9 @@ export default function App() {
       // 자동 재연결: 관리자 링크로 열었으면 그 방, 아니면 마지막으로 쓰던 방
       const targetRoom = urlBoot.isAdminLink ? urlBoot.urlRoomId : restored?.roomId ?? null;
       const savedPw = targetRoom ? vault.roomPasswords?.[targetRoom] : undefined;
-      if (targetRoom && savedPw) {
+      if (targetRoom && urlBoot.isAdminLink && (await connectWithAdminHandoff(targetRoom))) {
+        // 방 코드로 방금 로그인한 경우: 비밀번호를 다시 묻지 않고 연결 완료
+      } else if (targetRoom && savedPw) {
         void submitReconnectRoom(targetRoom, savedPw, { auto: true });
       } else if (targetRoom) {
         if (urlBoot.isAdminLink) setRoomId(targetRoom);
@@ -1653,7 +1762,15 @@ export default function App() {
         );
       }
     },
-    [notify, roomId, submitReconnectRoom, urlBoot.isAdminLink, urlBoot.urlRoomId, vaultReady]
+    [
+      connectWithAdminHandoff,
+      notify,
+      roomId,
+      submitReconnectRoom,
+      urlBoot.isAdminLink,
+      urlBoot.urlRoomId,
+      vaultReady,
+    ]
   );
 
   const handleQuickEnterClass = useCallback((homeroomId: string) => {
@@ -2688,6 +2805,7 @@ export default function App() {
           roomInviteUrl={roomInviteUrl}
           roomAdminUrl={roomAdminUrl}
           isRoomConnected={Boolean(roomId && roomToken)}
+          roomCode={roomCode}
           onReconnectRoom={handleOpenReconnectRoom}
           isCreatingRoom={isCreatingRoom}
           isSyncingRoom={isSyncingRoom}

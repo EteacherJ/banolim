@@ -79,3 +79,23 @@ test('DB 오류 원문은 사용자 응답에 노출되지 않는다', async () 
   delete process.env.SUPABASE_SERVICE_ROLE_KEY;
   __setRoomRepositoryForTest(null);
 });
+
+test('Supabase: 방 코드 찾기는 room_id만 읽고 만료된 방은 제외한다 (학생 자료 미조회)', async () => {
+  process.env.SUPABASE_URL = 'https://example.supabase.co/';
+  process.env.SUPABASE_SECRET_KEY = 'sb_secret_testkey';
+  __setRoomRepositoryForTest(null);
+  const repo = getRoomRepository();
+  await withFakeFetch(
+    () => ({ status: 200, json: [{ room_id: 'SC1_a' }, { room_id: 'SC1_b' }] }),
+    async (calls) => {
+      const ids = await repo.listActiveRoomIds();
+      assert.deepEqual(ids, ['SC1_a', 'SC1_b']);
+      assert.equal(calls[0].method, 'GET');
+      assert.match(calls[0].url, /select=room_id&expires_at=gt\./);
+      assert.ok(!calls[0].url.includes('payload_enc'));
+    }
+  );
+  delete process.env.SUPABASE_URL;
+  delete process.env.SUPABASE_SECRET_KEY;
+  __setRoomRepositoryForTest(null);
+});
