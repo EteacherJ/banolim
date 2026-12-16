@@ -1,4 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
+import { buildHighlightIndex, HIGHLIGHT_ORDER, HIGHLIGHT_STYLES } from '../utils/studentHighlight';
 import { diagnoseHomeroomPreview, isAcademicKey, isBalanceTarget, studentTraitKeys } from '../utils/balanceAdvisor';
 import {
   ArrowLeftRight,
@@ -141,7 +142,8 @@ export const EvaluationView: React.FC<EvaluationViewProps> = ({
   );
 
   // Live Boy/Girl rotation preview tables, per-gender rankings & real-time predicted class per student
-  const rotationPreview = useMemo(
+  // planPreview: 담임 순위(+쌍생아 고정)만으로 계산한 예정 반 → 쏠림 점검·순서 바꾸기 추천에 사용
+  const planPreview = useMemo(
     () =>
       computeHomeroomRotationPreview(
         classStudents,
@@ -158,6 +160,40 @@ export const EvaluationView: React.FC<EvaluationViewProps> = ({
       config.planRules,
     ]
   );
+  // rotationPreview: 화면 표시용. 메인 관리자는 학년 전체 자료가 있으므로
+  // 4단계 학년 전체 편성 결과(직접 이동·조건 보정 포함)를 그대로 보여 줘 두 화면이 일치하게 한다.
+  const rotationPreview = useMemo(
+    () =>
+      isMainAdminUser
+        ? computeHomeroomRotationPreview(
+            classStudents,
+            activeHomeroom?.classNumber ?? 1,
+            config.classCount,
+            config.weights,
+            config.planRules,
+            { useGradeAssignment: true }
+          )
+        : planPreview,
+    [
+      isMainAdminUser,
+      planPreview,
+      classStudents,
+      activeHomeroom?.classNumber,
+      config.classCount,
+      config.weights,
+      config.planRules,
+    ]
+  );
+  const highlightIndex = useMemo(() => buildHighlightIndex(students), [students]);
+  const gradeChangedCount = useMemo(() => {
+    let n = 0;
+    for (const t of [rotationPreview.boysTable, rotationPreview.girlsTable]) {
+      t.rows.forEach((row) => row.forEach((c) => {
+        if (c?.overrideKind === 'grade') n++;
+      }));
+    }
+    return n;
+  }, [rotationPreview]);
 
   // 특이사항 쏠림 점검: 이 반 학생들이 같은 예정 반으로 몰리는지 확인하고 동점 순서 바꾸기를 추천
   const labelOfClass = (n: number) => getClassDisplayName(n, config.planRules.koreanClassNames);
@@ -165,15 +201,15 @@ export const EvaluationView: React.FC<EvaluationViewProps> = ({
     () =>
       diagnoseHomeroomPreview(
         classStudents,
-        rotationPreview.predictedClassByStudentId,
+        planPreview.predictedClassByStudentId,
         labelOfClass
       ),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [classStudents, rotationPreview, config.planRules.koreanClassNames]
+    [classStudents, planPreview, config.planRules.koreanClassNames]
   );
   const clusterSuggestions = useMemo(() => {
     if (clusterIssues.length === 0 || !activeHomeroom) return [];
-    const ranked = [...rotationPreview.rankedBoys, ...rotationPreview.rankedGirls];
+    const ranked = [...planPreview.rankedBoys, ...planPreview.rankedGirls];
     const out: Array<{ sourceId: string; targetId: string; sourceName: string; targetName: string; after: number }> = [];
     const seen = new Set<string>();
     for (const issue of clusterIssues) {
@@ -216,7 +252,7 @@ export const EvaluationView: React.FC<EvaluationViewProps> = ({
     }
     return out.sort((a, b) => a.after - b.after).slice(0, 3);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [clusterIssues, rotationPreview, classStudents, activeHomeroom, config.classCount, config.weights, config.planRules]);
+  }, [clusterIssues, planPreview, classStudents, activeHomeroom, config.classCount, config.weights, config.planRules]);
 
   // Helper to group consecutive ranked students of one gender by tieGroupKey for Candy-Bar rendering
   const buildRankedBlocks = (entries: RankedStudent[], gender: 'M' | 'F') => {
@@ -631,6 +667,7 @@ export const EvaluationView: React.FC<EvaluationViewProps> = ({
 
         {/* Top 2-Split Live Class Assignment Progress Tables: Left Boys / Right Girls */}
         {showFloatingPreview && (
+          <>
           <section
             aria-label="실시간 남학생·여학생 편성 현황 표"
             className="grid grid-cols-1 lg:grid-cols-2 gap-4"
@@ -784,6 +821,21 @@ export const EvaluationView: React.FC<EvaluationViewProps> = ({
                             );
                           }
                           const isFirstRank = cell.seqOrder === 1;
+                          const kinds = highlightIndex.get(cell.student.id) ?? [];
+                          const primaryKind = kinds[0];
+                          const hasBehavior = studentTraitKeys(cell.student).some((k) => !isAcademicKey(k));
+                          const plannedLabel = getClassDisplayName(cell.plannedClassNumber, useKoreanNames);
+                          const titleParts = [
+                            `${panel.key === 'M' ? '남학생' : '여학생'} ${cell.seqOrder}위 편성 · ${formatName(cell.student.name)} (종합 ${cell.compositeScore.toFixed(2)}점${cell.isTied ? ' · 동점' : ''})`,
+                            ...kinds.map((k) => HIGHLIGHT_STYLES[k].label),
+                            ...(hasBehavior ? ['특수·행동'] : []),
+                            ...(cell.isTwinPinned ? ['쌍생아 같은 반 조건으로 짝의 반에 고정'] : []),
+                            ...(cell.overrideKind === 'manual'
+                              ? [`학년 전체 편성에서 직접 옮김 (담임 순위대로라면 ${plannedLabel})`]
+                              : cell.overrideKind === 'grade'
+                              ? [`학년 전체 편성에서 조건·균형 보정으로 바뀜 (담임 순위대로라면 ${plannedLabel})`]
+                              : []),
+                          ];
                           return (
                             <td
                               key={colIdx}
@@ -792,16 +844,14 @@ export const EvaluationView: React.FC<EvaluationViewProps> = ({
                               <button
                                 type="button"
                                 onClick={() => handleFocusStudentRow(cell.student.id)}
-                                title={`${panel.key === 'M' ? '남학생' : '여학생'} ${cell.seqOrder}위 편성 · ${formatName(cell.student.name)} (종합 ${cell.compositeScore.toFixed(2)}점${cell.isTied ? ' · 동점' : ''})`}
-                                className={`w-full inline-flex items-center justify-center gap-1 px-1.5 py-1 rounded-md border text-[11px] font-bold transition-colors truncate ${
-                                  studentTraitKeys(cell.student).some((k) => !isAcademicKey(k))
-                                    ? 'ring-2 ring-rose-300 '
-                                    : studentTraitKeys(cell.student).length > 0
-                                    ? 'ring-2 ring-teal-300 '
-                                    : ''
+                                title={titleParts.join(' · ')}
+                                className={`relative w-full inline-flex items-center justify-center gap-1 px-1.5 py-1 rounded-md border text-[11px] font-bold transition-colors truncate ${
+                                  hasBehavior ? 'ring-2 ring-purple-400 ' : ''
                                 }${
-                                  cell.isManualOverride
-                                    ? 'bg-amber-100 border-amber-400 text-amber-950'
+                                  cell.overrideKind ? 'outline-2 outline-dashed outline-offset-1 outline-slate-500 ' : ''
+                                }${
+                                  primaryKind
+                                    ? HIGHLIGHT_STYLES[primaryKind].cell
                                     : isFirstRank
                                     ? panel.firstCellBg
                                     : cell.isTied
@@ -811,7 +861,9 @@ export const EvaluationView: React.FC<EvaluationViewProps> = ({
                               >
                                 <span
                                   className={`font-mono text-[10px] tabular-nums shrink-0 ${
-                                    cell.isTied && !isFirstRank
+                                    primaryKind
+                                      ? 'opacity-80'
+                                      : cell.isTied && !isFirstRank
                                       ? 'text-violet-600'
                                       : panel.seqColor
                                   }`}
@@ -821,6 +873,23 @@ export const EvaluationView: React.FC<EvaluationViewProps> = ({
                                 <span className="truncate">
                                   {cell.student.name ? formatName(cell.student.name) : '(미입력)'}
                                 </span>
+                                {cell.isTwinPinned && (
+                                  <span className="shrink-0 text-[9px] font-extrabold text-blue-800" aria-label="쌍생아 고정">
+                                    고정
+                                  </span>
+                                )}
+                                {cell.overrideKind && (
+                                  <span className="shrink-0 text-[9px] font-extrabold text-slate-700" aria-label="학년 편성에서 반이 바뀜">
+                                    ⇆
+                                  </span>
+                                )}
+                                {kinds.length > 1 && (
+                                  <span className="absolute -top-1 -right-1 flex gap-0.5" aria-hidden="true">
+                                    {kinds.slice(1).map((k) => (
+                                      <span key={k} className={`w-2 h-2 rounded-full ring-1 ring-white ${HIGHLIGHT_STYLES[k].dot}`} />
+                                    ))}
+                                  </span>
+                                )}
                               </button>
                             </td>
                           );
@@ -834,6 +903,30 @@ export const EvaluationView: React.FC<EvaluationViewProps> = ({
           </div>
         ))}
       </section>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-1 text-[11px] font-semibold text-slate-700" aria-label="편성 현황 표 색상 안내">
+            <span className="text-slate-500">색상 안내</span>
+            {HIGHLIGHT_ORDER.map((k) => (
+              <span key={k} className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border ${HIGHLIGHT_STYLES[k].chip}`}>
+                <span className={`w-2 h-2 rounded-full ${HIGHLIGHT_STYLES[k].dot}`} aria-hidden="true" />
+                {HIGHLIGHT_STYLES[k].label}
+              </span>
+            ))}
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-slate-300 bg-white ring-2 ring-purple-400">
+              특수·행동
+            </span>
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-blue-300 bg-white text-blue-900">
+              <b className="text-[10px]">고정</b> 쌍생아 같은 반 고정
+            </span>
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-slate-300 bg-white outline-2 outline-dashed outline-offset-1 outline-slate-500">
+              ⇆ 학년 편성에서 반이 바뀜
+            </span>
+            {isMainAdminUser && gradeChangedCount > 0 && (
+              <span className="text-slate-600 font-medium">
+                · 학년 전체 편성 결과를 그대로 보여 줘요 (조건·균형 보정 {gradeChangedCount}명)
+              </span>
+            )}
+          </div>
+          </>
         )}
 
         {clusterIssues.length > 0 && (
@@ -844,8 +937,8 @@ export const EvaluationView: React.FC<EvaluationViewProps> = ({
             <p className="text-xs font-bold text-amber-950">
               ⚠️ 특이사항 쏠림 점검 – 이 반에서 같은 예정 반으로 특이 학생이 몰립니다
               <span className="ml-2 font-medium text-amber-900/80">
-                (표에서 <span className="px-1 rounded ring-2 ring-rose-300">특수·행동</span>{' '}
-                <span className="px-1 rounded ring-2 ring-teal-300">학력</span> 학생 표시)
+                (표에서 <span className="px-1 rounded ring-2 ring-purple-400">특수·행동</span>{' '}
+                <span className="px-1 rounded border border-orange-500 bg-orange-100">학력</span> 학생 표시)
               </span>
             </p>
             <ul className="space-y-0.5 text-xs text-amber-900 list-disc list-inside">
@@ -1963,8 +2056,17 @@ export const EvaluationView: React.FC<EvaluationViewProps> = ({
                             useKoreanNames
                           );
 
-                          const rowAccent = adj
-                            ? 'bg-amber-50/85 hover:bg-amber-100/65'
+                          const rowKind = (highlightIndex.get(student.id) ?? [])[0];
+                          const rowAccent = rowKind
+                            ? `border-l-4 ${
+                                rowKind === 'separation'
+                                  ? 'border-red-500 bg-red-50 hover:bg-red-100/70'
+                                  : rowKind === 'twin'
+                                  ? 'border-blue-500 bg-blue-50 hover:bg-blue-100/70'
+                                  : 'border-orange-500 bg-orange-50 hover:bg-orange-100/70'
+                              }`
+                            : adj
+                            ? 'bg-indigo-50/80 hover:bg-indigo-100/60'
                             : student.transferPlanned
                             ? 'bg-slate-100/80 hover:bg-slate-200/60'
                             : sec.rowBg;

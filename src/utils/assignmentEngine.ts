@@ -253,6 +253,172 @@ export function rankHomeroomStudents(
   });
 }
 
+export interface HomeroomRotationPlan {
+  rankedBoys: RankedStudent[];
+  rankedGirls: RankedStudent[];
+  boyStartIdx: number;
+  girlStartIdx: number;
+  /** 학생별 예정 반 (1..N) */
+  classById: Map<string, number>;
+  /** 학생별 성별 내 편성 칸 번호 (0부터). 쌍생아 고정 학생이 칸을 못 받으면 없음 */
+  slotById: Map<string, number>;
+  /** 쌍생아(같은 반) 조건 때문에 짝의 반으로 고정된 학생 */
+  twinPinnedIds: Set<string>;
+  /** 고정된 학생 → 기준이 된 짝 학생 ID */
+  twinAnchorById: Map<string, string>;
+}
+
+/**
+ * 담임 평가 순위(3단계)와 학년 전체 편성(4단계)이 같이 쓰는 반별 편성 계획.
+ *
+ * 1) 남·여를 따로 순위를 매기고, 남학생은 자기 반, 여학생은 +1반(규칙 켬)부터 S자로 칸을 돈다.
+ * 2) 같은 반 안의 쌍생아(같은 반 희망) 조건이 있으면, 순위가 높은 학생(기준)의 반에
+ *    나머지 쌍생아를 먼저 고정한다. 고정 학생은 그 반 칸 중 자기 순위와 가장 가까운 칸을 차지하고,
+ *    나머지 학생은 남은 칸을 순위대로 채운다. 그래서 반별 인원 분포는 원래 S자 배치와 같다.
+ */
+export function planHomeroomRotation(
+  homeroomStudents: Student[],
+  homeroomNumber: number,
+  targetClassCount: number,
+  weights: ScoreWeights,
+  rules: AssignmentPlanRules = DEFAULT_PLAN_RULES
+): HomeroomRotationPlan {
+  const numClasses = Math.max(2, Math.min(12, targetClassCount));
+  const rankedBoys = rankHomeroomStudents(
+    homeroomStudents.filter((s) => s.gender === 'M'),
+    weights
+  );
+  const rankedGirls = rankHomeroomStudents(
+    homeroomStudents.filter((s) => s.gender === 'F'),
+    weights
+  );
+  const safeHomeroom = Math.max(1, homeroomNumber);
+  const boyStartIdx = (safeHomeroom - 1) % numClasses;
+  const girlStartIdx = rules.genderOffsetRotation
+    ? safeHomeroom % numClasses
+    : boyStartIdx;
+
+  const slotClass = (start: number, k: number) => ((start + k) % numClasses) + 1;
+
+  // 자연 순서(S자) 기준 반·칸
+  const naturalClass = new Map<string, number>();
+  const naturalIdx = new Map<string, number>();
+  rankedBoys.forEach((e, i) => {
+    naturalClass.set(e.student.id, slotClass(boyStartIdx, i));
+    naturalIdx.set(e.student.id, i);
+  });
+  rankedGirls.forEach((e, i) => {
+    naturalClass.set(e.student.id, slotClass(girlStartIdx, i));
+    naturalIdx.set(e.student.id, i);
+  });
+
+  // 같은 반 안의 쌍생아(같은 반) 묶음 찾기
+  const twinPinnedIds = new Set<string>();
+  const twinAnchorById = new Map<string, string>();
+  const pinnedClass = new Map<string, number>();
+  if (rules.respectTwinPreference) {
+    const parent = new Map<string, string>();
+    homeroomStudents.forEach((s) => parent.set(s.id, s.id));
+    const find = (id: string): string => {
+      let cur = id;
+      while (parent.get(cur) !== cur) cur = parent.get(cur)!;
+      return cur;
+    };
+    for (const s of homeroomStudents) {
+      for (const rel of s.relations) {
+        if (rel.type !== 'twin_same') continue;
+        const t = findMatchingStudent(homeroomStudents, rel.targetName, rel.targetStudentId, s.id);
+        if (!t) continue;
+        const ra = find(s.id);
+        const rb = find(t.id);
+        if (ra !== rb) parent.set(rb, ra);
+      }
+    }
+    const groups = new Map<string, Student[]>();
+    for (const s of homeroomStudents) {
+      const r = find(s.id);
+      if (!groups.has(r)) groups.set(r, []);
+      groups.get(r)!.push(s);
+    }
+    for (const members of groups.values()) {
+      if (members.length < 2) continue;
+      // 기준(앵커): 성별 내 순위가 가장 높은 학생 → 동률이면 종합점수 높은 학생 → 이름순
+      const anchor = [...members].sort((a, b) => {
+        const d = (naturalIdx.get(a.id) ?? 999) - (naturalIdx.get(b.id) ?? 999);
+        if (d !== 0) return d;
+        const sd = calculateCompositeScore(b, weights) - calculateCompositeScore(a, weights);
+        if (sd !== 0) return sd;
+        return a.name.localeCompare(b.name, 'ko');
+      })[0];
+      const anchorCls = naturalClass.get(anchor.id)!;
+      for (const m of members) {
+        if (m.id === anchor.id) continue;
+        twinPinnedIds.add(m.id);
+        twinAnchorById.set(m.id, anchor.id);
+        pinnedClass.set(m.id, anchorCls);
+      }
+    }
+  }
+
+  const classById = new Map<string, number>();
+  const slotById = new Map<string, number>();
+
+  const fill = (ranked: RankedStudent[], start: number) => {
+    const n = ranked.length;
+    const claimed = new Array<boolean>(n).fill(false);
+    const unslottedPinned: string[] = [];
+    // 1) 쌍생아 고정 학생이 먼저 짝의 반 칸을 차지 (자기 순위와 가장 가까운 칸)
+    ranked.forEach((e, i) => {
+      const target = pinnedClass.get(e.student.id);
+      if (target === undefined) return;
+      let best = -1;
+      for (let k = 0; k < n; k++) {
+        if (claimed[k] || slotClass(start, k) !== target) continue;
+        if (best === -1 || Math.abs(k - i) < Math.abs(best - i)) best = k;
+      }
+      if (best >= 0) {
+        claimed[best] = true;
+        slotById.set(e.student.id, best);
+      } else {
+        unslottedPinned.push(e.student.id);
+      }
+      classById.set(e.student.id, target);
+    });
+    // 칸을 못 받은 고정 학생 수만큼 뒤쪽 칸을 비워 인원을 맞춘다
+    let dropFromEnd = unslottedPinned.length;
+    for (let k = n - 1; k >= 0 && dropFromEnd > 0; k--) {
+      if (!claimed[k]) {
+        claimed[k] = true;
+        dropFromEnd--;
+      }
+    }
+    // 2) 나머지 학생은 남은 칸을 순위대로 채움
+    let k = 0;
+    for (const e of ranked) {
+      if (pinnedClass.has(e.student.id)) continue;
+      while (k < n && claimed[k]) k++;
+      const slot = k < n ? k : n - 1;
+      claimed[slot] = true;
+      slotById.set(e.student.id, slot);
+      classById.set(e.student.id, slotClass(start, slot));
+      k++;
+    }
+  };
+  fill(rankedBoys, boyStartIdx);
+  fill(rankedGirls, girlStartIdx);
+
+  return {
+    rankedBoys,
+    rankedGirls,
+    boyStartIdx,
+    girlStartIdx,
+    classById,
+    slotById,
+    twinPinnedIds,
+    twinAnchorById,
+  };
+}
+
 export interface LiveAssignmentCell {
   student: Student;
   seqOrder: number; // 성별 내 편성 순번 (1, 2, 3...)
@@ -261,6 +427,12 @@ export interface LiveAssignmentCell {
   rank: number;
   classNumber: number;
   isManualOverride: boolean;
+  /** 'manual': 학년 편성에서 직접 옮김, 'grade': 학년 편성(조건·균형 보정)으로 바뀜 */
+  overrideKind: 'manual' | 'grade' | null;
+  /** 담임 순위대로라면 갔을 반 (overrideKind가 있을 때 비교용) */
+  plannedClassNumber: number;
+  /** 쌍생아(같은 반) 조건으로 짝의 반에 고정됨 */
+  isTwinPinned: boolean;
 }
 
 export interface LiveGenderRotationTable {
@@ -276,20 +448,30 @@ export interface HomeroomRotationPreview {
   rankedBoys: RankedStudent[];
   rankedGirls: RankedStudent[];
   predictedClassByStudentId: Map<string, number>;
+  twinPinnedIds: Set<string>;
+}
+
+export interface RotationPreviewOptions {
+  /**
+   * true면 학년 전체 편성 결과(assignedClassNumber)를 그대로 보여 준다.
+   * 메인 관리자처럼 학년 전체 자료가 있을 때만 켠다.
+   */
+  useGradeAssignment?: boolean;
 }
 
 /**
  * Computes real-time class assignment order tables (Boys & Girls separately) for a homeroom.
  * Boys start from their own class (자기반 <기준>) and Girls start from +1 class (+1반 <기준>),
  * flowing sequentially into 가/나/다/라/마... in per-gender real-time rank order (respecting manual tie-break order).
- * Example (1반): 남 1위→가반, 여 1위→나반 / (2반): 남 1위→나반, 여 1위→다반 / (3반): 남 1위→다반, 여 1위→라반
+ * 쌍생아(같은 반) 조건은 planHomeroomRotation에서 먼저 고정된다.
  */
 export function computeHomeroomRotationPreview(
   homeroomStudents: Student[],
   homeroomNumber: number,
   targetClassCount: number,
   weights: ScoreWeights,
-  rules: AssignmentPlanRules = DEFAULT_PLAN_RULES
+  rules: AssignmentPlanRules = DEFAULT_PLAN_RULES,
+  options: RotationPreviewOptions = {}
 ): HomeroomRotationPreview {
   const numClasses = Math.max(2, Math.min(12, targetClassCount));
   const useKorean = rules.koreanClassNames;
@@ -300,15 +482,14 @@ export function computeHomeroomRotationPreview(
     return { classNumber, shortLabel, fullLabel };
   });
 
-  // Rank Boys and Girls independently so ranks (1위, 2위...) and tie groups are gender-specific
-  const rankedBoys = rankHomeroomStudents(
-    homeroomStudents.filter((s) => s.gender === 'M'),
-    weights
+  const plan = planHomeroomRotation(
+    homeroomStudents,
+    homeroomNumber,
+    numClasses,
+    weights,
+    rules
   );
-  const rankedGirls = rankHomeroomStudents(
-    homeroomStudents.filter((s) => s.gender === 'F'),
-    weights
-  );
+  const { rankedBoys, rankedGirls } = plan;
 
   const predictedClassByStudentId = new Map<string, number>();
 
@@ -324,47 +505,60 @@ export function computeHomeroomRotationPreview(
       }
     };
 
+    const place = (cell: LiveAssignmentCell, preferredRow: number) => {
+      const col = cell.classNumber - 1;
+      let row = preferredRow;
+      ensureRow(row);
+      while (rows[row][col] !== null) {
+        row += 1;
+        ensureRow(row);
+      }
+      rows[row][col] = cell;
+    };
+
+    const deferred: Array<{ cell: LiveAssignmentCell; row: number }> = [];
+
     genderRanked.forEach((entry, idx) => {
-      const hasManualOverride = Boolean(
-        entry.student.scoreAdjustment && entry.student.assignedClassNumber
-      );
-      const slot = startZeroIdx + idx;
-      const rotationRow = Math.floor(slot / numClasses);
-      const rotationCol = slot % numClasses;
-
-      const targetCol =
-        hasManualOverride &&
-        entry.student.assignedClassNumber &&
-        entry.student.assignedClassNumber >= 1 &&
-        entry.student.assignedClassNumber <= numClasses
-          ? entry.student.assignedClassNumber - 1
-          : rotationCol;
-
-      const targetCls = targetCol + 1;
-      predictedClassByStudentId.set(entry.student.id, targetCls);
-
-      // Keep columns before <기준> in 1차 편성 (row 0) empty so sequence flows left-to-right across rounds
-      let targetRow = rotationRow;
-      if (hasManualOverride && targetRow === 0 && targetCol < startZeroIdx) {
-        targetRow = 1;
+      const s = entry.student;
+      const plannedCls = plan.classById.get(s.id) ?? 1;
+      const assigned = s.assignedClassNumber;
+      const validAssigned =
+        typeof assigned === 'number' && assigned >= 1 && assigned <= numClasses;
+      let overrideKind: LiveAssignmentCell['overrideKind'] = null;
+      let targetCls = plannedCls;
+      if (validAssigned && s.scoreAdjustment) {
+        targetCls = assigned!;
+        overrideKind = 'manual';
+      } else if (validAssigned && options.useGradeAssignment && assigned !== plannedCls) {
+        targetCls = assigned!;
+        overrideKind = 'grade';
       }
+      predictedClassByStudentId.set(s.id, targetCls);
 
-      ensureRow(targetRow);
-      while (rows[targetRow][targetCol] !== null) {
-        targetRow += 1;
-        ensureRow(targetRow);
-      }
-
-      rows[targetRow][targetCol] = {
-        student: entry.student,
+      const cell: LiveAssignmentCell = {
+        student: s,
         seqOrder: idx + 1,
         compositeScore: entry.compositeScore,
         isTied: entry.isTied,
         rank: entry.rank,
         classNumber: targetCls,
-        isManualOverride: hasManualOverride,
+        isManualOverride: overrideKind !== null,
+        overrideKind,
+        plannedClassNumber: plannedCls,
+        isTwinPinned: plan.twinPinnedIds.has(s.id),
       };
+
+      const slot = plan.slotById.get(s.id);
+      if (overrideKind === null && slot !== undefined) {
+        // 칸 번호 그대로: 1차 편성 줄의 <기준> 앞 칸은 비워 S자 흐름을 유지
+        place(cell, Math.floor((startZeroIdx + slot) / numClasses));
+      } else {
+        // 옮겨진 학생은 나중에 해당 반 열의 빈 줄에 넣는다
+        const baseRow = slot !== undefined ? Math.floor((startZeroIdx + slot) / numClasses) : 0;
+        deferred.push({ cell, row: baseRow === 0 && targetCls - 1 < startZeroIdx ? 1 : baseRow });
+      }
     });
+    deferred.forEach(({ cell, row }) => place(cell, row));
 
     return {
       startClassNumber: startZeroIdx + 1,
@@ -374,14 +568,8 @@ export function computeHomeroomRotationPreview(
     };
   };
 
-  const safeHomeroom = Math.max(1, homeroomNumber);
-  const boyStartIdx = (safeHomeroom - 1) % numClasses;
-  const girlStartIdx = rules.genderOffsetRotation
-    ? safeHomeroom % numClasses
-    : boyStartIdx;
-
-  const boysTable = buildGenderTable(rankedBoys, boyStartIdx);
-  const girlsTable = buildGenderTable(rankedGirls, girlStartIdx);
+  const boysTable = buildGenderTable(rankedBoys, plan.boyStartIdx);
+  const girlsTable = buildGenderTable(rankedGirls, plan.girlStartIdx);
 
   return {
     boysTable,
@@ -389,6 +577,7 @@ export function computeHomeroomRotationPreview(
     rankedBoys,
     rankedGirls,
     predictedClassByStudentId,
+    twinPinnedIds: plan.twinPinnedIds,
   };
 }
 
@@ -614,44 +803,21 @@ export function runBalancedAssignment(
   }
   for (const [hrId, hrStudents] of byHomeroom.entries()) {
     const hrNum = getHomeroomNumber(hrId);
-    const rankedBoys = rankHomeroomStudents(
-      hrStudents.filter((s) => s.gender === 'M'),
-      weights
-    );
-    const rankedGirls = rankHomeroomStudents(
-      hrStudents.filter((s) => s.gender === 'F'),
-      weights
-    );
-
-    const boyStart = (hrNum - 1) % numClasses;
-    rankedBoys.forEach((entry, idx) => {
-      const targetCls = ((boyStart + idx) % numClasses) + 1;
+    // 3단계(담임 평가 순위) 화면과 같은 계획을 써서 두 화면이 1:1로 맞도록 한다.
+    const plan = planHomeroomRotation(hrStudents, hrNum, numClasses, weights, rules);
+    const register = (entry: RankedStudent, idx: number) => {
+      const targetCls = plan.classById.get(entry.student.id) ?? 1;
       preferredClassMap.set(entry.student.id, targetCls);
       genderRankMap.set(entry.student.id, idx + 1);
       if (!rules.compensateTransferHeadcount || !entry.student.transferPlanned) {
-        preferredMaleDemand.set(
-          targetCls,
-          (preferredMaleDemand.get(targetCls) ?? 0) + 1
-        );
-        preferredTotalDemand.set(
-          targetCls,
-          (preferredTotalDemand.get(targetCls) ?? 0) + 1
-        );
+        if (entry.student.gender === 'M') {
+          preferredMaleDemand.set(targetCls, (preferredMaleDemand.get(targetCls) ?? 0) + 1);
+        }
+        preferredTotalDemand.set(targetCls, (preferredTotalDemand.get(targetCls) ?? 0) + 1);
       }
-    });
-
-    const girlStart = rules.genderOffsetRotation ? hrNum % numClasses : boyStart;
-    rankedGirls.forEach((entry, idx) => {
-      const targetCls = ((girlStart + idx) % numClasses) + 1;
-      preferredClassMap.set(entry.student.id, targetCls);
-      genderRankMap.set(entry.student.id, idx + 1);
-      if (!rules.compensateTransferHeadcount || !entry.student.transferPlanned) {
-        preferredTotalDemand.set(
-          targetCls,
-          (preferredTotalDemand.get(targetCls) ?? 0) + 1
-        );
-      }
-    });
+    };
+    plan.rankedBoys.forEach(register);
+    plan.rankedGirls.forEach(register);
   }
 
   // Build Union-Find for twin_same clusters

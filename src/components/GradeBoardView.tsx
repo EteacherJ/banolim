@@ -47,6 +47,7 @@ import {
   RELATION_LABELS,
 } from '../utils/assignmentEngine';
 import { SpecialTraitsChartPanel } from './SpecialTraitsChartPanel';
+import { buildHighlightIndex, HIGHLIGHT_ORDER, HIGHLIGHT_STYLES } from '../utils/studentHighlight';
 import { maskStudentName, maskStudentNamesInText } from '../utils/cryptoBackup';
 
 export type MoveSyncStrategy = 'swap_sync' | 'solo_calibrate';
@@ -255,6 +256,8 @@ export const GradeBoardView: React.FC<GradeBoardViewProps> = ({
     homerooms.forEach((h) => map.set(h.id, h));
     return map;
   }, [homerooms]);
+
+  const highlightIndex = useMemo(() => buildHighlightIndex(students), [students]);
 
   const conflictStudentIds = useMemo(() => {
     const set = new Set<string>();
@@ -618,6 +621,41 @@ export const GradeBoardView: React.FC<GradeBoardViewProps> = ({
       : config.classCount === 5
       ? 'grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5'
       : 'grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6';
+
+  const liveStripColumnsClass =
+    config.classCount <= 4
+      ? 'grid-cols-2 md:grid-cols-4'
+      : config.classCount <= 6
+      ? 'grid-cols-3 md:grid-cols-6'
+      : 'grid-cols-3 md:grid-cols-6 xl:grid-cols-12';
+
+  // 학생 이동 직후 바뀐 남·여 숫자를 잠깐 강조
+  const prevCountsRef = useRef<Map<number, { m: number; f: number; total: number }> | null>(null);
+  const [countFlash, setCountFlash] = useState<{
+    key: number;
+    byClass: Map<number, { m: number; f: number; total: number }>;
+  } | null>(null);
+  useEffect(() => {
+    const next = new Map(
+      classStats.map((st) => [st.classNumber, { m: st.maleCount, f: st.femaleCount, total: st.total }])
+    );
+    const prev = prevCountsRef.current;
+    prevCountsRef.current = next;
+    if (!prev) return;
+    const byClass = new Map<number, { m: number; f: number; total: number }>();
+    next.forEach((v, cls) => {
+      const p = prev.get(cls);
+      if (!p) return;
+      const d = { m: v.m - p.m, f: v.f - p.f, total: v.total - p.total };
+      if (d.m || d.f || d.total) byClass.set(cls, d);
+    });
+    if (byClass.size === 0) return;
+    const key = Date.now();
+    setCountFlash({ key, byClass });
+    window.setTimeout(() => {
+      setCountFlash((cur) => (cur && cur.key === key ? null : cur));
+    }, 3500);
+  }, [classStats]);
 
   const handleDragStart = (e: React.DragEvent, studentId: string) => {
     if (!editMode) {
@@ -1094,6 +1132,95 @@ export const GradeBoardView: React.FC<GradeBoardViewProps> = ({
             </button>
           </div>
         )}
+
+        {/* 실시간 반별 남·여 인원 (상단 고정): 학생을 한 명씩 옮길 때 바로 확인 */}
+        <div aria-label="반별 실시간 남·여 인원" aria-live="polite" className="space-y-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[11px] font-bold text-slate-700">
+              반별 실시간 남·여 인원
+              <span className="ml-1.5 font-medium text-slate-500">
+                (학생을 옮기면 바로 바뀌고, 바뀐 숫자는 잠시 강조돼요)
+              </span>
+            </span>
+            <span
+              className={`px-2 py-0.5 rounded-full text-[11px] font-bold border tabular-nums ${
+                gradeGenderSummary.maleSpread <= 1 && gradeGenderSummary.femaleSpread <= 1
+                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                  : 'bg-amber-50 text-amber-900 border-amber-300'
+              }`}
+            >
+              반 사이 차이 남 {gradeGenderSummary.maleSpread}명 · 여 {gradeGenderSummary.femaleSpread}명
+            </span>
+          </div>
+          <div className={`grid ${liveStripColumnsClass} gap-1.5`}>
+            {classStats.map((stat) => {
+              const flash = countFlash?.byClass.get(stat.classNumber);
+              const dragged = draggingStudentId
+                ? students.find((x) => x.id === draggingStudentId) ?? null
+                : null;
+              const dragDelta =
+                dragged && dragOverClass && dragged.assignedClassNumber !== dragOverClass
+                  ? stat.classNumber === dragOverClass
+                    ? 1
+                    : stat.classNumber === dragged.assignedClassNumber
+                    ? -1
+                    : 0
+                  : 0;
+              const previewM = dragDelta !== 0 && dragged?.gender === 'M' ? stat.maleCount + dragDelta : null;
+              const previewF = dragDelta !== 0 && dragged?.gender === 'F' ? stat.femaleCount + dragDelta : null;
+              const deltaText = (d: number | undefined) =>
+                d ? (
+                  <span className={`ml-0.5 text-[10px] font-extrabold ${d > 0 ? 'text-emerald-700' : 'text-red-700'}`}>
+                    {d > 0 ? `+${d}` : d}
+                  </span>
+                ) : null;
+              return (
+                <div
+                  key={`live-strip-${stat.classNumber}`}
+                  className={`rounded-lg border px-2 py-1.5 tabular-nums transition-colors ${
+                    dragDelta === 1
+                      ? 'bg-indigo-50 border-indigo-400 ring-2 ring-indigo-200'
+                      : flash
+                      ? 'bg-yellow-50 border-yellow-400'
+                      : 'bg-slate-50 border-slate-200'
+                  }`}
+                >
+                  <div className="flex items-baseline justify-between gap-1">
+                    <span className="text-xs font-extrabold text-slate-900">{stat.classLabel}</span>
+                    <span className="text-[11px] font-bold text-slate-700">
+                      {stat.total}명{deltaText(flash?.total)}
+                      {stat.transferPlannedCount > 0 && (
+                        <span className="text-[10px] font-medium text-slate-500"> (실{stat.effectiveTotal})</span>
+                      )}
+                    </span>
+                  </div>
+                  <div className="mt-0.5 flex items-center gap-1.5 text-[11px] font-bold">
+                    <span className="flex-1 text-center rounded bg-sky-100 text-sky-900 px-1 py-0.5">
+                      남 {previewM !== null ? (
+                        <>
+                          {stat.maleCount}→<b className="text-indigo-800">{previewM}</b>
+                        </>
+                      ) : (
+                        stat.maleCount
+                      )}
+                      {deltaText(flash?.m)}
+                    </span>
+                    <span className="flex-1 text-center rounded bg-rose-100 text-rose-900 px-1 py-0.5">
+                      여 {previewF !== null ? (
+                        <>
+                          {stat.femaleCount}→<b className="text-indigo-800">{previewF}</b>
+                        </>
+                      ) : (
+                        stat.femaleCount
+                      )}
+                      {deltaText(flash?.f)}
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
 
         {/* Conflict Details Drawer */}
         {conflicts.length > 0 && (
@@ -1625,21 +1752,22 @@ export const GradeBoardView: React.FC<GradeBoardViewProps> = ({
 
                       const isBoth = student.traits.adhd && student.traits.violence;
                       const adj = student.scoreAdjustment ?? null;
-                      const cardTone = isConflict
-                        ? 'bg-rose-50 border-rose-400'
+                      const kinds = highlightIndex.get(student.id) ?? [];
+                      const primaryKind = kinds[0];
+                      const hasBehavior =
+                        student.traits.specialClass || student.traits.adhd || student.traits.violence;
+                      const cardTone = primaryKind
+                        ? HIGHLIGHT_STYLES[primaryKind].cell
                         : adj
-                        ? 'bg-amber-50/85 border-amber-400'
+                        ? 'bg-indigo-50/80 border-indigo-300'
                         : isBoth
-                        ? 'bg-rose-50/45 border-rose-200'
-                        : student.traits.specialClass
-                        ? 'bg-purple-50/45 border-purple-200'
-                        : student.traits.violence || student.traits.adhd
-                        ? 'bg-amber-50/45 border-amber-200'
-                        : academicLabels.length > 0
-                        ? 'bg-teal-50/40 border-teal-200'
-                        : student.relations.some((r) => r.type === 'twin_same')
-                        ? 'bg-sky-50/45 border-sky-200'
+                        ? 'bg-purple-50/60 border-purple-300'
+                        : hasBehavior
+                        ? 'bg-purple-50/40 border-purple-200'
                         : 'bg-white border-slate-200';
+                      const cardMarks = `${isConflict ? 'ring-2 ring-red-600 ' : ''}${
+                        hasBehavior && primaryKind ? 'border-l-4 border-l-purple-500 ' : ''
+                      }${adj && primaryKind ? 'outline-2 outline-dashed outline-offset-1 outline-indigo-400 ' : ''}`;
 
                       return (
                         <div
@@ -1656,7 +1784,7 @@ export const GradeBoardView: React.FC<GradeBoardViewProps> = ({
                               handleOpenStudentDetail(student);
                             }
                           }}
-                          className={`px-2.5 py-2 rounded-lg border text-xs transition-all select-none ${cardTone} ${
+                          className={`relative px-2.5 py-2 rounded-lg border text-xs transition-all select-none ${cardTone} ${cardMarks}${
                             editMode
                               ? 'cursor-grab active:cursor-grabbing'
                               : 'cursor-pointer'
@@ -1668,6 +1796,13 @@ export const GradeBoardView: React.FC<GradeBoardViewProps> = ({
                               : 'hover:border-slate-400'
                           } ${isDimmed ? 'opacity-30' : ''}`}
                         >
+                          {kinds.length > 1 && (
+                            <span className="absolute -top-1 -right-1 flex gap-0.5" aria-hidden="true">
+                              {kinds.slice(1).map((k) => (
+                                <span key={k} className={`w-2.5 h-2.5 rounded-full ring-1 ring-white ${HIGHLIGHT_STYLES[k].dot}`} />
+                              ))}
+                            </span>
+                          )}
                           <div className="flex items-center justify-between gap-1.5">
                             <div className="flex items-center gap-1 min-w-0">
                               {editMode && (
